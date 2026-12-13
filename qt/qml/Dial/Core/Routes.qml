@@ -38,7 +38,7 @@ QtObject {
         "deviceInfo", "updateChannel", "idleScreenSettings", "manualSetup", "shot_history", "freePour",
         "guidedPourOver", "freePourHistory", "idle", "brewSettings", "experimentalSettings", "scrollDirections",
         "brewComplete", "factoryReset", "helpUsImprove", "reportContactEmail", "shotDataSharingPrompt",
-        "displayAlignment", "unlock", "screenBrightness"
+        "displayAlignment", "unlock", "screenBrightness", "myChangesSettings", "vesselsSettings"
     ]
 
     readonly property var table: ({
@@ -116,7 +116,11 @@ QtObject {
         shotDataSharingPrompt: { url: s("support/ShotDataSharingPrompt.qml"), bottomStatusHidden: true },
         displayAlignment: { url: s("settings/DisplayAlignment.qml"), bottomStatusHidden: true },
         screenBrightness: { url: s("settings/ScreenBrightness.qml"), title: "settings", bottomTitle: "brightness", bottomStatusHidden: true },
-        unlock: { url: s("misc/UnlockScreen.qml"), bottomStatusHidden: true, ignoreAsPrevious: true }
+        unlock: { url: s("misc/UnlockScreen.qml"), bottomStatusHidden: true, ignoreAsPrevious: true },
+        // A submenu of Experimental, in the bubble: this build's own changes, each with its toggle.
+        myChangesSettings: { url: s("settings/MyChangesSettings.qml"), bottomStatusHidden: true },
+        // A submenu of MyChanges, in the bubble: the weighing vessels the scale recognises.
+        vesselsSettings: { url: s("settings/VesselsSettings.qml"), bottomStatusHidden: true }
     })
 
     function route(name) { return table[name] || null }

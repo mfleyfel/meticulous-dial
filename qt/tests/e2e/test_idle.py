@@ -803,7 +803,7 @@ def test_the_overlay_shows_the_weight_padded_to_five_characters(under_snake):
 
 
 def test_the_overlay_shows_two_decimals_with_scale_two_decimals(under_snake, backend):
-    """Protects: the Experimental scale_two_decimals setting reaching the overlay: the weight to 0.01 g,
+    """Protects: the MyChanges scale_two_decimals setting reaching the overlay: the weight to 0.01 g,
     zero-padded to six characters (Scale.qml's padLength); without it the setting changes nothing."""
     _, before = backend.get("/api/v1/settings/")
     if "scale_two_decimals" not in before:
@@ -820,6 +820,117 @@ def test_the_overlay_shows_two_decimals_with_scale_two_decimals(under_snake, bac
         assert scale(c)["text"] == formatted.rjust(6, "0") + "g"
     finally:
         backend.post("/api/v1/settings/", {"scale_two_decimals": before["scale_two_decimals"]})
+
+
+VESSEL_KEYS = ["scale_vessel_subtract", "scale_vessels"]
+
+
+def vessels_around_the_reading(client):
+    """Vessels placed around the scale's reading, as the emulated scale reads about 0 g and its readings
+    replace any set in the Dial: "cup" and "jug" (0.1 g heavier) both recognise it, "jar" (60 g over it)
+    does not."""
+    w = ev_json(client, "Stats.sensors.w") or 0
+    cup = max(round(w, 2) + 0.2, 0.2)
+    return {"cup": {"name": "cup", "weight": cup}, "jug": {"name": "jug", "weight": round(cup + 0.1, 2)},
+            "jar": {"name": "jar", "weight": round(w, 2) + 60}}
+
+
+def save_vessel_settings(backend, client, change):
+    backend.post("/api/v1/settings/", change)
+    for key, value in change.items():
+        wait(lambda: ev_json(client, f"BackendSettings.value('{key}', null)") == value, f"the Dial to read {key}")
+
+
+def test_the_overlay_names_and_subtracts_the_vessel_it_recognises(under_snake, backend):
+    """Protects: the MyChanges vessels: a reading from a vessel's weight (less half a gram) to 50 g more is
+    that vessel, the heavier one where two match, named over the weight whether or not it is subtracted;
+    with scale_vessel_subtract its weight is taken off (at least 0). A reading no vessel matches names none
+    and is shown as it is."""
+    _, before = backend.get("/api/v1/settings/")
+    if "scale_vessels" not in before:
+        pytest.skip("this backend has no scale_vessels setting")
+    c = under_snake.c
+    v = vessels_around_the_reading(c)
+    try:
+        save_vessel_settings(backend, c, {"scale_vessels": [v["jar"], v["jug"], v["cup"]],
+                                          "scale_vessel_subtract": True})
+        emit(c, "singleTare")
+        visibility(c, "small")
+        wait(lambda: scale(c)["vessel"] == "jug" and scale(c)["subtractingVessel"], "jug recognised and subtracted")
+        two_decimals = ev_json(c, "BackendSettings.value('scale_two_decimals', false)") is True
+        assert scale(c)["text"] == ("000.00g" if two_decimals else "000.0g")
+        save_vessel_settings(backend, c, {"scale_vessel_subtract": False})
+        wait(lambda: scale(c)["vessel"] == "jug" and not scale(c)["subtractingVessel"], "jug named, not subtracted")
+        save_vessel_settings(backend, c, {"scale_vessels": [v["jar"]], "scale_vessel_subtract": True})
+        wait(lambda: scale(c)["vessel"] == "" and not scale(c)["subtractingVessel"], "no vessel recognised")
+    finally:
+        backend.post("/api/v1/settings/", {k: before[k] for k in VESSEL_KEYS})
+
+
+def test_a_twist_on_the_full_scale_toggles_the_subtraction_once(under_snake, backend):
+    """Protects: a twist of the knob on the full scale turning the vessel subtraction on or off once, however
+    many clicks it sends within half a second, without reaching the screen under the scale; on the small
+    scale a twist leaves it alone (and still reaches the screen under it)."""
+    _, before = backend.get("/api/v1/settings/")
+    if "scale_vessels" not in before:
+        pytest.skip("this backend has no scale_vessels setting")
+    c = under_snake.c
+
+    def subtract():
+        return backend.get("/api/v1/settings/")[1]["scale_vessel_subtract"]
+
+    try:
+        save_vessel_settings(backend, c, {"scale_vessels": [vessels_around_the_reading(c)["cup"]],
+                                          "scale_vessel_subtract": False})
+        open_full_scale(c)
+        wait(lambda: scale(c)["vessel"] == "cup", "cup recognised")
+        clear(c)
+        emit(c, "right", "right", "right")
+        wait(subtract, "the subtraction on")
+        time.sleep(1)
+        assert subtract() is True  # the later clicks of the twist did not turn it back off
+        assert underlying(c) == []
+        emit(c, "left")
+        wait(lambda: subtract() is False, "the subtraction off")
+        emit(c, "doubleTare")
+        visibility(c, "closed")
+        emit(c, "singleTare")
+        visibility(c, "small")
+        emit(c, "right")
+        time.sleep(1)
+        assert subtract() is False
+    finally:
+        backend.post("/api/v1/settings/", {k: before[k] for k in VESSEL_KEYS})
+
+
+def test_a_double_tare_opens_the_full_scale_with_scale_double_tap_full(under_snake, backend):
+    """Protects: the MyChanges scale_double_tap_full setting: a double tare opens the full scale from closed
+    and from small, without taring, and the next double tare closes it as before; nothing leaks to the
+    screen under it. Without the setting a double tare only closes (the test above)."""
+    _, before = backend.get("/api/v1/settings/")
+    if "scale_double_tap_full" not in before:
+        pytest.skip("this backend has no scale_double_tap_full setting")
+    c = under_snake.c
+    backend.post("/api/v1/settings/", {"scale_double_tap_full": True})
+    try:
+        wait(lambda: ev_json(c, "BackendSettings.value('scale_double_tap_full', false)") is True,
+             "the Dial to read scale_double_tap_full")
+        clear(c)
+        emit(c, "doubleTare")
+        visibility(c, "full")
+        assert actions(c) == []
+        emit(c, "right")
+        assert underlying(c) == []
+        emit(c, "doubleTare")
+        visibility(c, "closed")
+        emit(c, "singleTare")
+        visibility(c, "small")
+        emit(c, "doubleTare")
+        visibility(c, "full")
+        emit(c, "doubleTare")
+        visibility(c, "closed")
+    finally:
+        backend.post("/api/v1/settings/", {"scale_double_tap_full": before["scale_double_tap_full"]})
 
 
 # ------------------------------------------------------------------------------------- calibrate scale

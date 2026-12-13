@@ -14,7 +14,8 @@ import pytest
 # The settings these tests may change; `restore` puts them back.
 TOUCHED = ["enable_sounds", "auto_start_shot", "auto_purge_after_shot", "partial_retraction", "tare_behavior",
            "reverse_scrolling", "ssh_enabled", "update_channel", "idle_screen", "clock_format_24_hour",
-           "timezone_sync", "time_zone", "scale_two_decimals"]
+           "timezone_sync", "time_zone", "scale_two_decimals", "scale_double_tap_full", "scale_vessel_subtract",
+           "scale_vessels"]
 
 PISTON_AREA_MM2 = math.pi * 26.5 * 26.5
 
@@ -313,34 +314,97 @@ def open_experimental(screen):
     screen.wait_for_bubble("experimentalSettings")
 
 
-def test_experimental_opens_the_manual_setup(screen, backend):
-    """Protects: the Experimental menu's entries in order, the scale to 0.01 g with its value (on a backend
-    with scale_two_decimals), and Manual mode opening the manual setup."""
-    s = settings(backend)
+def test_experimental_opens_the_manual_setup(screen):
+    """Protects: the Experimental menu's entries in order, and Manual mode opening the manual setup."""
     open_experimental(screen)
-    assert walk(screen) == ["Manual mode",
-                            *(["scale 0.01 g: " + ("ENABLED" if s["scale_two_decimals"] else "DISABLED")]
-                              if "scale_two_decimals" in s else []),
-                            "Back"]
+    assert walk(screen) == ["Manual mode", "MyChanges", "Back"]
     screen.select("Manual mode")
     screen.wait_for_bubble_closed()
     screen.wait_for_route("manualSetup", timeout_s=5)
 
 
-def test_scale_two_decimals_is_toggled_from_experimental(screen, backend, restore):
-    """Protects: turning the scale's 0.01 g readout on and off at the Dial (scale_two_decimals): without it
-    the setting is in the backend but out of reach."""
-    s = settings(backend)
-    if "scale_two_decimals" not in s:
-        pytest.skip("this backend has no scale_two_decimals setting")
-    before = s["scale_two_decimals"]
+# ---- MyChanges (a submenu of Experimental)
+
+MY_TOGGLES = [("scale_two_decimals", "scale 0.01 g"), ("scale_double_tap_full", "double tap: full scale"),
+              ("scale_vessel_subtract", "subtract vessel")]
+
+
+def open_my_changes(screen):
     open_experimental(screen)
-    screen.focus("scale 0.01 g:")
+    screen.select("MyChanges")
+    screen.wait_for_bubble("myChangesSettings")
+
+
+def test_my_changes_lists_its_entries_and_goes_back_to_experimental(screen, backend):
+    """Protects: MyChanges' entries in order with their values, each only on a backend with its setting,
+    and Back reopening Experimental."""
+    s = settings(backend)
+    open_my_changes(screen)
+    toggles = [f"{label}: {'ENABLED' if s[key] else 'DISABLED'}" for key, label in MY_TOGGLES if key in s]
+    vessels = [f"vessels: {len(s['scale_vessels'])}"] if "scale_vessels" in s else []
+    assert walk(screen) == [*toggles, *vessels, "Back"]
+    screen.select("Back")
+    screen.wait_for_bubble("experimentalSettings")
+
+
+TWO_VESSELS = [{"name": "portafilter", "weight": 512.3}, {"name": "dosing cup", "weight": 32.48}]
+
+
+def open_vessels(screen):
+    open_my_changes(screen)
+    screen.select("vessels:")
+    screen.wait_for_bubble("vesselsSettings")
+
+
+def test_vessels_lists_them_and_deletes_one(screen, backend, restore):
+    """Protects: the vessels menu: each vessel with its weight, "add vessel" with the scale's reading,
+    a vessel's own entries, delete saving the list without it, and Back reopening MyChanges.
+
+    Limit: the emulated scale reads about 0 g, and its readings replace any set in the Dial, so adding a
+    vessel and saving its weight again, and naming it on the keyboard, are only seen on a machine."""
+    if "scale_vessels" not in settings(backend):
+        pytest.skip("this backend has no scale_vessels setting")
+    post_settings(backend, {"scale_vessels": TWO_VESSELS})
+    open_vessels(screen)
+    assert walk(screen) == ["portafilter: 512.30 g", "dosing cup: 32.48 g", "add vessel: scale empty", "Back"]
+    screen.select("dosing cup:")
+    wait_for_focused(screen, "update weight: scale empty")
+    assert walk(screen) == ["update weight: scale empty", "rename", "delete", "Back"]
+    screen.select("delete")
+    wait_for_setting(backend, "scale_vessels", TWO_VESSELS[:1])
+    wait_for_focused(screen, "portafilter: 512.30 g")
+    screen.select("Back")
+    screen.wait_for_bubble("myChangesSettings")
+
+
+def test_add_vessel_ignores_an_empty_scale(screen, backend, restore):
+    """Protects: "add vessel" refusing a reading under 1 g (VesselsSettings.smallestVessel): pressed with
+    nothing on the scale it would save a vessel weighing nothing."""
+    if "scale_vessels" not in settings(backend):
+        pytest.skip("this backend has no scale_vessels setting")
+    post_settings(backend, {"scale_vessels": []})
+    open_vessels(screen)
+    screen.select("add vessel:")
+    time.sleep(1)
+    assert screen.focused() == "add vessel: scale empty"
+    assert settings(backend)["scale_vessels"] == []
+
+
+@pytest.mark.parametrize("key,label", MY_TOGGLES)
+def test_my_changes_toggles_its_setting(screen, backend, restore, key, label):
+    """Protects: turning each of MyChanges' settings on and off at the Dial: without it the setting is in
+    the backend but out of reach."""
+    s = settings(backend)
+    if key not in s:
+        pytest.skip(f"this backend has no {key} setting")
+    before = s[key]
+    open_my_changes(screen)
+    screen.focus(f"{label}:")
     screen.controls.push()
-    wait_for_setting(backend, "scale_two_decimals", not before)
-    wait_for_focused(screen, "scale 0.01 g: " + ("ENABLED" if not before else "DISABLED"))
+    wait_for_setting(backend, key, not before)
+    wait_for_focused(screen, f"{label}: {'ENABLED' if not before else 'DISABLED'}")
     screen.controls.push()
-    wait_for_setting(backend, "scale_two_decimals", before)
+    wait_for_setting(backend, key, before)
 
 
 # ---- Device Info (test_dial_02_home.py)
