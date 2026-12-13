@@ -347,8 +347,14 @@ Item {
     // as in React).
     readonly property real weight: Stats.sensors.w || 0
     readonly property bool scaleConnected: !isNaN(weight)
-    readonly property string formatted: scaleConnected ? weight.toFixed(1) : ""
-    readonly property string padded: formatted.length >= 5 ? formatted : "00000".slice(formatted.length) + formatted
+    // The Experimental scale_two_decimals setting: 0.01 g, padded to six characters (000.00) in digits
+    // 5/6 the size, so the row keeps the width of 000.0. Shots never show it: a shot starting closes
+    // the scale.
+    readonly property bool twoDecimals: BackendSettings.value("scale_two_decimals", false) === true
+    readonly property int padLength: twoDecimals ? 6 : 5
+    readonly property int weightPixelSize: twoDecimals ? 92 : 110
+    readonly property string formatted: scaleConnected ? weight.toFixed(twoDecimals ? 2 : 1) : ""
+    readonly property string padded: formatted.length >= padLength ? formatted : "000000".slice(0, padLength - formatted.length) + formatted
 
     Item {
         id: motion
@@ -384,33 +390,34 @@ Item {
                 width: card.width
                 height: card.contentHeight
 
-                // .scale-weight: ABC Diatype Mono 110 px, line-height 1, #e7e7e7, letter-spacing -2 %;
-                // the zero padding to five characters at 10 % opacity, "g" (50 px) 60 px down at its right.
+                // .scale-weight: ABC Diatype Mono 110 px (92 px with two decimals), line-height 1, #e7e7e7,
+                // letter-spacing -2 %; the zero padding at 10 % opacity, "g" (50 px) on the digits' baseline
+                // at its right (60 px down at 110 px).
                 Row {
                     id: weightRow
                     visible: scale.scaleConnected
                     x: (parent.width - width) / 2
-                    y: (parent.height - 110) / 2
+                    y: (parent.height - scale.weightPixelSize) / 2
                     Text {
                         text: scale.padded.slice(0, scale.padded.length - scale.formatted.length)
                         color: "#e7e7e7"
                         opacity: 0.1
                         font.family: Theme.fontMono
-                        font.pixelSize: 110
-                        font.letterSpacing: -2.2
+                        font.pixelSize: scale.weightPixelSize
+                        font.letterSpacing: -scale.weightPixelSize * 0.02
                     }
                     Text {
                         text: scale.formatted
                         color: "#e7e7e7"
                         font.family: Theme.fontMono
-                        font.pixelSize: 110
-                        font.letterSpacing: -2.2
+                        font.pixelSize: scale.weightPixelSize
+                        font.letterSpacing: -scale.weightPixelSize * 0.02
                     }
                 }
                 Text {
                     visible: scale.scaleConnected
                     x: weightRow.x + weightRow.width
-                    y: weightRow.y + 60
+                    y: weightRow.y + scale.weightPixelSize - 50
                     text: "g"
                     color: "#e7e7e7"
                     font.family: Theme.fontMono

@@ -802,6 +802,26 @@ def test_the_overlay_shows_the_weight_padded_to_five_characters(under_snake):
     assert scale(c)["text"] == formatted.rjust(5, "0") + "g"
 
 
+def test_the_overlay_shows_two_decimals_with_scale_two_decimals(under_snake, backend):
+    """Protects: the Experimental scale_two_decimals setting reaching the overlay: the weight to 0.01 g,
+    zero-padded to six characters (Scale.qml's padLength); without it the setting changes nothing."""
+    _, before = backend.get("/api/v1/settings/")
+    if "scale_two_decimals" not in before:
+        pytest.skip("this backend has no scale_two_decimals setting")
+    c = under_snake.c
+    backend.post("/api/v1/settings/", {"scale_two_decimals": True})
+    try:
+        wait(lambda: ev_json(c, "BackendSettings.value('scale_two_decimals', false)") is True,
+             "the Dial to read scale_two_decimals")
+        emit(c, "singleTare")
+        visibility(c, "small")
+        w = ev_json(c, "Stats.sensors.w") or 0
+        formatted = f"{w:.2f}"
+        assert scale(c)["text"] == formatted.rjust(6, "0") + "g"
+    finally:
+        backend.post("/api/v1/settings/", {"scale_two_decimals": before["scale_two_decimals"]})
+
+
 # ------------------------------------------------------------------------------------- calibrate scale
 
 def test_calibrate_scale_sets_zero_then_offers_calibration_in_range_only(screen):

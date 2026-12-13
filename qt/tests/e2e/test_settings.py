@@ -14,7 +14,7 @@ import pytest
 # The settings these tests may change; `restore` puts them back.
 TOUCHED = ["enable_sounds", "auto_start_shot", "auto_purge_after_shot", "partial_retraction", "tare_behavior",
            "reverse_scrolling", "ssh_enabled", "update_channel", "idle_screen", "clock_format_24_hour",
-           "timezone_sync", "time_zone"]
+           "timezone_sync", "time_zone", "scale_two_decimals"]
 
 PISTON_AREA_MM2 = math.pi * 26.5 * 26.5
 
@@ -307,14 +307,40 @@ def test_pre_post_heat_opens_its_screen(screen):
 
 # ---- Experimental
 
-def test_experimental_opens_the_manual_setup(screen):
+def open_experimental(screen):
     open_quick_settings(screen)
     screen.select("Experimental")
     screen.wait_for_bubble("experimentalSettings")
-    assert walk(screen) == ["Manual mode", "Back"]
+
+
+def test_experimental_opens_the_manual_setup(screen, backend):
+    """Protects: the Experimental menu's entries in order, the scale to 0.01 g with its value (on a backend
+    with scale_two_decimals), and Manual mode opening the manual setup."""
+    s = settings(backend)
+    open_experimental(screen)
+    assert walk(screen) == ["Manual mode",
+                            *(["scale 0.01 g: " + ("ENABLED" if s["scale_two_decimals"] else "DISABLED")]
+                              if "scale_two_decimals" in s else []),
+                            "Back"]
     screen.select("Manual mode")
     screen.wait_for_bubble_closed()
     screen.wait_for_route("manualSetup", timeout_s=5)
+
+
+def test_scale_two_decimals_is_toggled_from_experimental(screen, backend, restore):
+    """Protects: turning the scale's 0.01 g readout on and off at the Dial (scale_two_decimals): without it
+    the setting is in the backend but out of reach."""
+    s = settings(backend)
+    if "scale_two_decimals" not in s:
+        pytest.skip("this backend has no scale_two_decimals setting")
+    before = s["scale_two_decimals"]
+    open_experimental(screen)
+    screen.focus("scale 0.01 g:")
+    screen.controls.push()
+    wait_for_setting(backend, "scale_two_decimals", not before)
+    wait_for_focused(screen, "scale 0.01 g: " + ("ENABLED" if not before else "DISABLED"))
+    screen.controls.push()
+    wait_for_setting(backend, "scale_two_decimals", before)
 
 
 # ---- Device Info (test_dial_02_home.py)
