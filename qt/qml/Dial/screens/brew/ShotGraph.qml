@@ -40,6 +40,9 @@ Item {
     readonly property real startTime: count ? samples[0].time : 0
     readonly property real endTime: count ? samples[count - 1].time : 0
     readonly property int gestureProgress: shot ? Math.round(Math.max(0, count - 1) / 50) : 0
+    // The shot's end weight (g) and time (s), as the annotations show them.
+    readonly property real endWeight: valueOf(count ? samples[count - 1] : null, "weight")
+    readonly property real endSeconds: (count ? samples[count - 1].time : 0) / 1000 || 0
 
     // Test probes: whether the graph shows a shot, and what the selection reads.
     readonly property bool dialProbe_graphShown: count > 0 && !loading
@@ -227,13 +230,13 @@ Item {
             ValueText {
                 x: graph.graphWidth + 5
                 baselineY: -5
-                value: graph.valueOf(graph.count ? graph.samples[graph.count - 1] : null, "weight").toFixed(1)
+                value: graph.endWeight.toFixed(1)
                 unit: "g"
             }
             ValueText {
                 x: graph.graphWidth + 5
                 baselineY: graph.graphHeight + 20
-                value: ((graph.count ? graph.samples[graph.count - 1].time : 0) / 1000 || 0.0).toFixed(1)
+                value: graph.endSeconds.toFixed(1)
                 unit: "s"
             }
 

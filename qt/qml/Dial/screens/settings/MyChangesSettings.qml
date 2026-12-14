@@ -2,7 +2,7 @@
 // that has its setting. The scale to 0.01 g (scale_two_decimals), a double tare opening the full-screen
 // scale (scale_double_tap_full), the overlay subtracting the vessel it recognises (scale_vessel_subtract),
 // the vessels themselves (scale_vessels, their own menu: VesselsSettings.qml), and the profile's variables on the
-// heating screen (heating_adjust). Back reopens Experimental.
+// heating screen (heating_adjust) and after a shot (after_shot_adjust). Back reopens Experimental.
 import QtQuick
 import Dial
 
@@ -19,6 +19,7 @@ Item {
         { key: "scale_vessel_subtract", label: "subtract vessel" },
         { key: "scale_vessels", label: "vessels" },
         { key: "heating_adjust", label: "adjust while heating" },
+        { key: "after_shot_adjust", label: "adjust after shot" },
         { key: "back", label: "Back" }
     ]
 
@@ -60,6 +61,9 @@ Item {
                 break
             case "heating_adjust":
                 if (s) BackendSettings.update({ heating_adjust: !s.heating_adjust }).catch(() => {})
+                break
+            case "after_shot_adjust":
+                if (s) BackendSettings.update({ after_shot_adjust: !s.after_shot_adjust }).catch(() => {})
                 break
             case "scale_vessels":
                 Nav.openBubble("vesselsSettings")

@@ -10,6 +10,7 @@
 import QtQuick
 import Dial
 import "BrewLogic.js" as Logic
+import "AdjustLogic.js" as Adjust
 
 Item {
     id: screen
@@ -57,39 +58,18 @@ Item {
     // After a restart: "now" starts the shot as soon as the profile runs, "ready" once it is hot again.
     property string startAfterRestart: ""
 
-    readonly property var valueTypes: ({
-        temperature: { interval: 0.5, unit: "°C", min: 0, max: 99 },
-        output: { interval: 0.5, unit: "g", min: 0, max: 100 },
-        pressure: { interval: 0.1, unit: "bar", min: 0, max: 13 },
-        flow: { interval: 0.1, unit: "ml/s", min: 0, max: 12 },
-        weight: { interval: 0.1, unit: "g", min: 0, max: 2000 },
-        time: { interval: 0.1, unit: "s", min: 0, max: 180 },
-        power: { interval: 1, unit: "%", min: -99, max: 100 },
-        piston_position: { interval: 1, unit: "%", min: 0, max: 100 }
-    })
-    readonly property var adjustValueRows: adjustableValues(running)
-    readonly property bool pendingChange: adjustValueRows.some(r => valueOf(r) !== r.value)
-    readonly property bool unsaved: {
-        const before = adjustableValues(saved)
-        return adjustValueRows.some(r => {
-            const stored = before.find(s => s.key === r.key)
-            return !stored || stored.value !== valueOf(r)
-        })
-    }
-    readonly property var adjustRows: {
-        const rows = [
-            { key: "auto_start", kind: "option", label: "Auto brew" },
-            { key: "push_to_brew", kind: "option", label: "Push to brew" }
-        ]
-        const before = adjustableValues(saved)
-        for (const r of adjustValueRows) {
-            const value = valueOf(r)
-            const stored = before.find(s => s.key === r.key)
-            rows.push({ key: r.key, kind: "value", label: r.label, value: formatValue(value, r.type),
-                        changed: !stored || stored.value !== value })
-        }
-        if (adjustValueRows.length) rows.push({ key: "save", kind: "save", label: unsaved ? "Save" : "Saved", changed: unsaved })
-        return rows
+    readonly property var adjustValueRows: Adjust.valueRows(running)
+    readonly property bool pendingChange: adjustValueRows.some(r => Adjust.valueOf(values, r) !== r.value)
+    readonly property bool unsaved: Adjust.unsaved(running, values, saved)
+    readonly property var adjustRows: Adjust.menuRows([
+        { key: "auto_start", kind: "option", label: "Auto brew" },
+        { key: "push_to_brew", kind: "option", label: "Push to brew" }
+    ], running, values, saved)
+    // Past PUSH TO BREW the list takes the screen's width and the bubbles glow behind it (0.5 s each way).
+    readonly property bool expanded: adjusting && !!adjustRows[adjustIndex] && adjustRows[adjustIndex].kind !== "option"
+    property real expandProgress: expanded ? 1 : 0
+    Behavior on expandProgress {
+        NumberAnimation { duration: 500; easing.type: Easing.Bezier; easing.bezierCurve: Motion.EASE }
     }
 
     // Test probes
@@ -103,6 +83,7 @@ Item {
     readonly property bool dialProbe_editing: editing
     readonly property bool dialProbe_restarting: restarting
     readonly property var dialProbe_pendingProfile: pendingProfile
+    readonly property bool dialProbe_expanded: expanded
     // Tests: ends a restart before it loads anything into the emulated backend.
     function dialProbe_dropRestart() {
         restartFailed()
@@ -185,46 +166,6 @@ Item {
         }
     }
 
-    // The rows a profile can change here: its temperature, its output and its numerical variables.
-    function adjustableValues(profile) {
-        if (!profile || profile.manual === true) return []
-        const rows = [
-            { key: "temperature", label: "Temperature", type: "temperature", value: Number(profile.temperature) },
-            { key: "final_weight", label: "Output", type: "output", value: Number(profile.final_weight) }
-        ]
-        for (const variable of profile.variables || []) {
-            if (typeof variable.value !== "number" || !valueTypes[variable.type]) continue
-            rows.push({ key: "var:" + variable.key, label: variable.name, type: variable.type, value: variable.value })
-        }
-        return rows.filter(r => isFinite(r.value))
-    }
-    function valueOf(row) {
-        return values[row.key] !== undefined ? values[row.key] : row.value
-    }
-    function formatValue(value, type) {
-        const config = valueTypes[type]
-        const digits = config.interval < 1 ? 1 : 0
-        return value.toFixed(digits) + " " + config.unit
-    }
-
-    // The running profile with the values chosen here.
-    function withValues(base) {
-        const out = JSON.parse(JSON.stringify(base))
-        delete out.isLast
-        delete out.temporary
-        for (const key in values) {
-            if (key === "temperature") {
-                out.temperature = values[key]
-            } else if (key === "final_weight") {
-                out.final_weight = values[key]
-            } else {
-                const variable = (out.variables || []).find(v => "var:" + v.key === key)
-                if (variable) variable.value = values[key]
-            }
-        }
-        return out
-    }
-
     function adjustTurn(direction) {
         if (restarting) return
         if (editing) {
@@ -238,13 +179,8 @@ Item {
     // Steps the focused value by its type's interval, stopping at the ends of its range.
     function stepValue(direction) {
         const key = adjustRows[adjustIndex].key
-        const row = adjustValueRows.find(r => r.key === key)
-        if (!row) return
-        const config = valueTypes[row.type]
-        const next = Math.round((valueOf(row) + direction * config.interval) * 100) / 100
-        if ((direction > 0 && next > config.max) || (direction < 0 && next < config.min)) return
-        const changed = Object.assign({}, values)
-        changed[key] = next
+        const changed = Adjust.step(running, values, key, direction)
+        if (!changed) return
         values = changed
         if (key === "temperature") temperatureRest.restart()
     }
@@ -274,7 +210,7 @@ Item {
     }
     function saveValues() {
         if (!unsaved || !running) return
-        const profile = withValues(running)
+        const profile = Adjust.withValues(running, values)
         Profiles.saveProfile(profile).then(() => {
             saved = profile
             savedHere = true
@@ -287,7 +223,7 @@ Item {
         interval: 1200
         onTriggered: {
             const row = screen.adjustValueRows.find(r => r.key === "temperature")
-            if (!row || screen.valueOf(row) === row.value) return
+            if (!row || Adjust.valueOf(screen.values, row) === row.value) return
             screen.restart("")
         }
     }
@@ -299,7 +235,7 @@ Item {
         restarting = true
         loadSent = false
         startAfterRestart = start
-        pendingProfile = withValues(running)
+        pendingProfile = Adjust.withValues(running, values)
         restartTimeout.restart()
         send("abort")
         if (Stats.name === "idle") loadPending()
@@ -384,12 +320,55 @@ Item {
         NumberAnimation { duration: 600; easing.type: Easing.Bezier; easing.bezierCurve: Motion.EASE }
     }
 
-    // ---- left: the bubbles, right-aligned against the middle, centered in the 230 px content
-    BubbleAnimation {
-        x: 230 - width + screen.shift
-        y: screen.headerTop + 10 + 115 - height / 2
-        temperature: screen.temperature
-        waterStatus: screen.waterStatus
+    // ---- left: the bubbles, right-aligned against the middle, centered in the 230 px content. With the
+    // heating_adjust list expanded they grow from the middle of the screen to fill it, dimmed behind the
+    // list: the frames are scaled, not drawn bigger, so it costs nothing more each frame. The clip keeps
+    // them under the title, with a fade so they don't end on a hard line.
+    Item {
+        y: 95
+        width: 480
+        height: 480 - y
+        clip: true
+
+        BubbleAnimation {
+            readonly property real p: screen.expandProgress
+            x: (230 - width + screen.shift) * (1 - p) + (240 - width / 2) * p
+            y: (screen.headerTop + 10 + 115 - height / 2) * (1 - p) + (290 - height / 2) * p - parent.y
+            scale: 1 + 1.6 * p
+            opacity: 1 - 0.7 * p
+            temperature: screen.temperature
+            waterStatus: screen.waterStatus
+        }
+        Rectangle {
+            width: parent.width
+            height: 40
+            opacity: screen.expandProgress
+            gradient: Gradient {
+                GradientStop { position: 0; color: "black" }
+                GradientStop { position: 1; color: "transparent" }
+            }
+        }
+    }
+
+    // The temperature over the expanded list, in place of the row it leaves beside the bubbles.
+    Text {
+        visible: opacity > 0
+        opacity: screen.expandProgress
+        x: 40
+        y: 122
+        width: 400
+        height: 18
+        horizontalAlignment: Text.AlignHCenter
+        verticalAlignment: Text.AlignVCenter
+        text: {
+            if (!screen.waterStatus) return "No water"
+            const now = screen.temperature + " °C"
+            if (screen.heatingFinished || !(screen.temperatureTarget > 0)) return now
+            return now + "  →  " + Math.round(screen.temperatureTarget) + " °C"
+        }
+        color: "#e7e7e7"
+        font.family: Theme.fontMono
+        font.pixelSize: 16
     }
 
     // ---- right
@@ -397,7 +376,8 @@ Item {
     // 0 <-> 114, margin-top -20 <-> 0, margin-bottom 0 <-> 20 and opacity, unmounted after leaving.
     // The heating_adjust list stays in once it is hot, and is a row taller.
     readonly property bool menuIn: !heatingFinished || optionSelected === "auto_start" || adjusting
-    readonly property int menuHeight: adjusting ? 152 : 114
+    // The heating_adjust list: four rows, 38 px beside the bubbles and 50 px expanded.
+    readonly property real menuHeight: adjusting ? 4 * (38 + 12 * expandProgress) : 114
     property bool menuMounted: menuIn
     property real menuProgress: menuIn ? 1 : 0
     onMenuInChanged: {
@@ -426,9 +406,11 @@ Item {
     Item {
         id: menuBox
         visible: screen.menuMounted
-        x: 250 + screen.shift
-        y: screen.rightTop - 20 * (1 - screen.menuProgress)
-        width: 220
+        // Expanded: 400 px wide across the middle (the round edge leaves over 420 px there), under the
+        // temperature.
+        x: (250 + screen.shift) * (1 - screen.expandProgress) + 40 * screen.expandProgress
+        y: (screen.rightTop - 20 * (1 - screen.menuProgress)) * (1 - screen.expandProgress) + 150 * screen.expandProgress
+        width: 220 + 180 * screen.expandProgress
         height: screen.menuHeight * screen.menuProgress
         opacity: screen.menuProgress
         clip: true
@@ -438,6 +420,7 @@ Item {
                 rows: screen.adjustRows
                 activeIndex: screen.adjustIndex
                 editing: screen.editing
+                wide: screen.expandProgress
             }
         }
         Loader {
@@ -459,6 +442,9 @@ Item {
         y: screen.rightTop + screen.menuSpace
         width: 195
         height: Math.max(leftBox.height, target.mounted ? (target.hasValues ? 51 : 11) : 0)
+        // Gives way to the temperature line over the expanded list.
+        opacity: 1 - screen.expandProgress
+        visible: opacity > 0
 
         // SwitchTransition keyed on the water status: fade out 300 ms, then the new one in.
         property string key: String(screen.waterStatus)

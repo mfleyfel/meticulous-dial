@@ -315,15 +315,19 @@ def adjusting(screen, machine, backend):
 def test_heating_adjust_lists_the_values_and_a_long_press_brews_now(screen, adjusting):
     """Protects: MyChanges heating_adjust: the profile's temperature, output and variables listed under AUTO
     BREW and PUSH TO BREW, no BREW NOW, so turning to the end never starts the shot; a long press on PUSH TO
-    BREW does what BREW NOW did (continue while heating), and nowhere else."""
+    BREW does what BREW NOW did (continue while heating), and nowhere else. The list expands across the screen
+    past PUSH TO BREW and goes back beside the bubbles on it."""
+    assert not screen.probe("expanded")
     screen.controls.right(8)
     screen.wait_for_focus("Saved")
+    assert screen.probe("expanded")
     time.sleep(2.5)
     assert sent(screen) == []
     screen.controls.long_push()
     assert sent(screen) == []
     screen.controls.left(5)
     screen.wait_for_focus("Push to brew")
+    assert not screen.probe("expanded")
     screen.wait_for_text("Hold to brew now")
     screen.controls.long_push()
     wait_for(lambda: sent(screen) == ["continue"], 2, "continue from the long press")
@@ -367,6 +371,61 @@ def test_heating_adjust_applies_a_new_temperature_once_the_knob_rests(screen, ad
     wait_for(lambda: sent(screen) == ["abort"], 2, "the abort")
     assert screen.probe("pendingProfile")["temperature"] == 93
     screen.probe("dropRestart")
+
+
+# ---- MyChanges: after_shot_adjust
+
+
+def test_after_shot_adjust_lays_the_values_over_the_graph(screen, machine, backend):
+    """Protects: MyChanges after_shot_adjust: a long press on the shot's graph opens the profile's values
+    under the shot's weight and time, changed in place (a push to edit, the knob to step, a push to set) and
+    marked unsaved; another long press goes back to the graph. The profile is ADJUST_PROFILE, planted as the
+    home's and the last loaded one, and the graph shows a recorded shot."""
+    _, before = backend.get("/api/v1/settings/")
+    if "after_shot_adjust" not in before:
+        pytest.skip("this backend has no after_shot_adjust setting")
+    backend.post("/api/v1/settings/", {"after_shot_adjust": True})
+    local = js(screen, "JSON.stringify(Profiles.localProfile)")
+    try:
+        wait_for(lambda: js(screen, "String(BackendSettings.value('after_shot_adjust', false))") == "true", 5,
+                 "the Dial to read after_shot_adjust")
+        machine.status(name="remove cup", extracting=True, sensors={"w": 48, "t": 90})
+        screen.wait_for_route("brewComplete")
+        machine.status(name="purge", extracting=False, sensors={"w": 48, "t": 90})
+        # Planted once the status change refetched the last profile.
+        time.sleep(1.0)
+        js(screen, f"Profiles.lastProfile = {{ load_time: 0, profile: {json.dumps(ADJUST_PROFILE)} }}; "
+                   f"Profiles.localProfile = {json.dumps(ADJUST_PROFILE)}; 'ok'")
+        time.sleep(0.5)
+        wait_for(lambda: js(screen, f"{_FIND_GRAPH} ? !{_FIND_GRAPH}.loading : false") == "true", 15,
+                 "the graph's own query")
+        shot = a_recorded_shot()
+        js(screen, f"({_FIND_GRAPH}.shot = JSON.parse({json.dumps(json.dumps(shot))}), 'set')")
+        wait_for(lambda: screen.probe("graphShown"), 5, "the graph with the shot")
+
+        screen.controls.long_push()
+        wait_for(lambda: screen.probe("adjustOpen"), 2, "the values open")
+        assert screen.probe("adjustRows") == ["Back"] + ADJUST_ROWS[2:]
+        screen.wait_for_focus("Temperature")
+        screen.wait_for_text("48.0 g in 30.1 s")
+
+        screen.controls.right()
+        screen.wait_for_focus("Output")
+        screen.controls.push()
+        wait_for(lambda: screen.probe("adjustEditing"), 2, "editing")
+        screen.controls.right(2)
+        wait_for(lambda: "Output 39.0 g" in screen.probe("adjustRows"), 2, "39 g")
+        screen.controls.push()
+        wait_for(lambda: not screen.probe("adjustEditing"), 2, "editing set")
+        assert screen.probe("adjustRows")[-1] == "Save"
+        assert sent(screen) == []
+
+        screen.controls.long_push()
+        wait_for(lambda: not screen.probe("adjustOpen"), 2, "back to the graph")
+        assert screen.route() == "brewComplete"
+    finally:
+        js(screen, f"Profiles.localProfile = {local}; 'ok'")
+        backend.post("/api/v1/settings/", {"after_shot_adjust": before["after_shot_adjust"]})
 
 
 # ---- barometer

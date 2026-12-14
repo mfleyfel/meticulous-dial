@@ -5,9 +5,15 @@
 // It goes home when the machine is idle, unless the knob was turned (the user is reading the graph): then
 // a click puts it away. A manual brew holds the graph by itself (the quick menu offers to save it) until
 // that click, and rests on the idle screen after the idle timeout. A click answers "click to purge".
+//
+// MyChanges' after_shot_adjust: a long press on the graph lays the profile's temperature, output and
+// variables over it (HeatingAdjustMenu, expanded), under the shot's weight and time, to change in place and
+// SAVE to the profile. They start from the profile the shot ran with, so values changed while heating and
+// not saved show as unsaved here. BACK or another long press returns to the graph.
 import QtQuick
 import Dial
 import "BrewLogic.js" as Logic
+import "AdjustLogic.js" as Adjust
 
 Item {
     id: complete
@@ -42,6 +48,77 @@ Item {
     readonly property bool dialProbe_showPlot: showPlot
     readonly property bool dialProbe_keepGraph: keepGraph
     readonly property string dialProbe_weight: scaleConnected ? weight : ""
+    readonly property bool dialProbe_adjustOpen: adjustOpen
+    readonly property var dialProbe_adjustRows: adjustRows.map(r => r.kind === "value" ? r.label + " " + r.value : r.label)
+    readonly property bool dialProbe_adjustEditing: adjustEditing
+
+    // ---- after_shot_adjust
+    readonly property bool adjustOn: BackendSettings.value("after_shot_adjust", false) === true
+    readonly property var shotGraph: plotLoader.item
+    // The profile the shot ran with: the last one loaded, when it is the graph's.
+    readonly property var shotProfile: {
+        const last = Profiles.lastProfile && Profiles.lastProfile.profile
+        if (last && graphProfile && last.id === graphProfile.id) return last
+        return graphProfile
+    }
+    readonly property bool canAdjust: adjustOn && !wasManualBrew && showPlot && !!shotGraph && shotGraph.count > 0
+                                      && Adjust.valueRows(shotProfile).length > 0
+    property bool adjustOpen: false
+    // The profile the values change, and the stored one the rows are marked against.
+    property var adjustBase: null
+    property var adjustSaved: null
+    property var adjustValues: ({})
+    property int adjustIndex: 1
+    property bool adjustEditing: false
+    readonly property var adjustRows: Adjust.menuRows([{ key: "back", kind: "option", label: "Back" }],
+                                                      adjustBase, adjustValues, adjustSaved)
+    property real adjustProgress: adjustOpen ? 1 : 0
+    Behavior on adjustProgress {
+        NumberAnimation { duration: 500; easing.type: Easing.Bezier; easing.bezierCurve: Motion.EASE }
+    }
+
+    // Opens on the first value. Closing keeps the values: opening again for the same profile shows them.
+    function openAdjust() {
+        if (!adjustBase || adjustBase.id !== shotProfile.id) {
+            adjustBase = shotProfile
+            adjustSaved = Profiles.profiles.find(p => p.id === shotProfile.id) || shotProfile
+            adjustValues = ({})
+        }
+        adjustIndex = 1
+        adjustEditing = false
+        keepGraph = true
+        adjustOpen = true
+    }
+    function closeAdjust() {
+        adjustEditing = false
+        adjustOpen = false
+    }
+    function adjustTurn(direction) {
+        if (adjustEditing) {
+            const changed = Adjust.step(adjustBase, adjustValues, adjustRows[adjustIndex].key, direction)
+            if (changed) adjustValues = changed
+            return
+        }
+        adjustIndex = Math.max(0, Math.min(adjustIndex + direction, adjustRows.length - 1))
+    }
+    function adjustClick() {
+        const row = adjustRows[adjustIndex]
+        if (!row) return
+        if (adjustEditing) {
+            adjustEditing = false
+        } else if (row.key === "back") {
+            closeAdjust()
+        } else if (row.kind === "value") {
+            adjustEditing = true
+        } else if (row.kind === "save") {
+            saveAdjust()
+        }
+    }
+    function saveAdjust() {
+        if (!Adjust.unsaved(adjustBase, adjustValues, adjustSaved)) return
+        const profile = Adjust.withValues(adjustBase, adjustValues)
+        Profiles.saveProfile(profile).then(() => { adjustSaved = profile }).catch(() => {})
+    }
 
     onGraphProfileChanged: checkProfile()
     function checkProfile() {
@@ -97,31 +174,81 @@ Item {
         enabled: !Nav.bubbleInterceptsGesture
         onDoubleClick: complete.brewDoubleClick()
         onClick: {
+            if (complete.adjustOpen) {
+                complete.adjustClick()
+                return
+            }
             if (complete.statsName === "click to purge") complete.send("continue")
             if (complete.isIdle && complete.keepGraph) {
                 complete.manualGraphReleased = true
                 complete.keepGraph = false
             }
         }
-        onTurnLeft: complete.keepGraph = true
-        onTurnRight: complete.keepGraph = true
+        onLongEncoder: {
+            if (complete.adjustOpen) complete.closeAdjust()
+            else if (complete.canAdjust) complete.openAdjust()
+        }
+        onTurnLeft: {
+            complete.keepGraph = true
+            if (complete.adjustOpen) complete.adjustTurn(-1)
+        }
+        onTurnRight: {
+            complete.keepGraph = true
+            if (complete.adjustOpen) complete.adjustTurn(1)
+        }
     }
 
     // ---- ModularLeft moved 22 px right and 18 px up, content to the left: the small piston
-    MiniPurgePiston {
-        show: complete.isPurging
-        x: 22 + 10
-        y: complete.headerTop - 18 + 10 + (248 - height) / 2
+    Item {
+        anchors.fill: parent
+        opacity: 1 - complete.adjustProgress
+        MiniPurgePiston {
+            show: complete.isPurging
+            x: 22 + 10
+            y: complete.headerTop - 18 + 10 + (248 - height) / 2
+        }
     }
 
     // ---- the graph: ModularRight without padding, from the left edge; the 500 px GraphContainer is
     // squeezed to its content (flex-shrink: 20 + 266 px) and centered in the 250 px, so the plot starts at
     // 117 px, where ShotGraph (which centers its content in the full 480) puts it 127 px down.
+    // With the after_shot_adjust list open it fades behind it and the knob leaves its selection alone.
     Loader {
+        id: plotLoader
         active: complete.showPlot
         y: complete.headerTop + (250 - 286) / 2 + 20 - 127
+        opacity: 1 - 0.8 * complete.adjustProgress
         sourceComponent: ShotGraph {
             profile: complete.graphProfile
+            isStatic: complete.adjustOpen
+        }
+    }
+
+    // ---- after_shot_adjust: the shot's weight and time, the list under them
+    Text {
+        visible: opacity > 0
+        opacity: complete.adjustProgress
+        x: 40
+        y: 122
+        width: 400
+        height: 18
+        horizontalAlignment: Text.AlignHCenter
+        verticalAlignment: Text.AlignVCenter
+        text: complete.shotGraph ? complete.shotGraph.endWeight.toFixed(1) + " g in " + complete.shotGraph.endSeconds.toFixed(1) + " s" : ""
+        color: "#e7e7e7"
+        font.family: Theme.fontMono
+        font.pixelSize: 16
+    }
+    Loader {
+        active: complete.adjustProgress > 0
+        x: 40
+        y: 150 + 20 * (1 - complete.adjustProgress)
+        opacity: complete.adjustProgress
+        sourceComponent: HeatingAdjustMenu {
+            rows: complete.adjustRows
+            activeIndex: complete.adjustIndex
+            editing: complete.adjustEditing
+            wide: 1
         }
     }
 
