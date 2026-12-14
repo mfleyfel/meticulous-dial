@@ -275,7 +275,7 @@ def test_a_double_push_while_heating_aborts(screen, machine):
     screen.wait_for_route("profileHome")
 
 
-# ---- MyChanges: heating_adjust
+# ---- MyChanges: profile_adjust, while heating
 
 ADJUST_PROFILE = {
     "id": "e2e-adjust", "name": "Adjust", "temperature": 92, "final_weight": 38, "stages": [],
@@ -291,15 +291,15 @@ ADJUST_ROWS = ["Auto brew", "Push to brew", "Temperature 92.0 °C", "Output 38.0
 
 @pytest.fixture
 def adjusting(screen, machine, backend):
-    """The heating screen with heating_adjust on and a loaded profile with two variables (planted once the
+    """The heating screen with profile_adjust on and a loaded profile with two variables (planted once the
     status change refetched the last profile), the focus on AUTO BREW."""
     _, before = backend.get("/api/v1/settings/")
-    if "heating_adjust" not in before:
-        pytest.skip("this backend has no heating_adjust setting")
-    backend.post("/api/v1/settings/", {"heating_adjust": True})
+    if "profile_adjust" not in before:
+        pytest.skip("this backend has no profile_adjust setting")
+    backend.post("/api/v1/settings/", {"profile_adjust": True})
     try:
-        wait_for(lambda: js(screen, "String(BackendSettings.value('heating_adjust', false))") == "true", 5,
-                 "the Dial to read heating_adjust")
+        wait_for(lambda: js(screen, "String(BackendSettings.value('profile_adjust', false))") == "true", 5,
+                 "the Dial to read profile_adjust")
         machine.status(name="heating", sensors={"t": 70})
         screen.wait_for_route("heating")
         time.sleep(1.0)
@@ -309,33 +309,37 @@ def adjusting(screen, machine, backend):
         screen.wait_for_focus("Auto brew")
         yield machine
     finally:
-        backend.post("/api/v1/settings/", {"heating_adjust": before["heating_adjust"]})
+        backend.post("/api/v1/settings/", {"profile_adjust": before["profile_adjust"]})
 
 
-def test_heating_adjust_lists_the_values_and_a_long_press_brews_now(screen, adjusting):
-    """Protects: MyChanges heating_adjust: the profile's temperature, output and variables listed under AUTO
-    BREW and PUSH TO BREW, no BREW NOW, so turning to the end never starts the shot; a long press on PUSH TO
-    BREW does what BREW NOW did (continue while heating), and nowhere else. The list expands across the screen
-    past PUSH TO BREW and goes back beside the bubbles on it."""
+def test_profile_adjust_lists_the_values_and_holding_push_to_brew_brews_now(screen, adjusting):
+    """Protects: MyChanges profile_adjust: the profile's temperature, output and variables listed under AUTO
+    BREW and PUSH TO BREW, no BREW NOW, so turning to the end never starts the shot; holding the knob on PUSH
+    TO BREW fills the row for 1 s and does what BREW NOW did (continue while heating), letting go before the
+    end winds it back, and the hold does nothing elsewhere. The list expands across the screen past PUSH TO
+    BREW and goes back beside the bubbles on it."""
     assert not screen.probe("expanded")
     screen.controls.right(8)
     screen.wait_for_focus("Saved")
     assert screen.probe("expanded")
     time.sleep(2.5)
     assert sent(screen) == []
-    screen.controls.long_push()
+    screen.controls.hold(1.4)
     assert sent(screen) == []
     screen.controls.left(5)
     screen.wait_for_focus("Push to brew")
     assert not screen.probe("expanded")
     screen.wait_for_text("Hold to brew now")
-    screen.controls.long_push()
-    wait_for(lambda: sent(screen) == ["continue"], 2, "continue from the long press")
+    screen.controls.hold(0.5)
+    wait_for(lambda: screen.probe("holdProgress") == 0, 2, "the fill wound back")
+    assert sent(screen) == []
+    screen.controls.hold(1.4)
+    wait_for(lambda: sent(screen) == ["continue"], 2, "continue from the hold")
 
 
-def test_heating_adjust_starts_the_shot_with_the_changed_values(screen, adjusting):
+def test_profile_adjust_starts_the_shot_with_the_changed_values(screen, adjusting):
     """Protects: a value changed in place (a push to edit, the knob to step, a push to set), marked unsaved,
-    nothing sent while it changes; the long press then aborts the running profile and loads it with the new
+    nothing sent while it changes; the hold then aborts the running profile and loads it with the new
     value (the load itself waits for idle and is dropped here, as it would start an emulated shot)."""
     screen.controls.right(4)
     screen.wait_for_focus("Pressure cap")
@@ -349,7 +353,7 @@ def test_heating_adjust_starts_the_shot_with_the_changed_values(screen, adjustin
     assert sent(screen) == []
     screen.controls.left(3)
     screen.wait_for_focus("Push to brew")
-    screen.controls.long_push()
+    screen.controls.hold(1.4)
     wait_for(lambda: sent(screen) == ["abort"], 2, "the abort")
     assert screen.probe("restarting")
     pending = screen.probe("pendingProfile")
@@ -358,7 +362,7 @@ def test_heating_adjust_starts_the_shot_with_the_changed_values(screen, adjustin
     screen.probe("dropRestart")
 
 
-def test_heating_adjust_applies_a_new_temperature_once_the_knob_rests(screen, adjusting):
+def test_profile_adjust_applies_a_new_temperature_once_the_knob_rests(screen, adjusting):
     """Protects: a new temperature goes to the machine without waiting for the shot: the abort and reload
     once the knob has rested on it for 1.2 s."""
     screen.controls.right(2)
@@ -373,22 +377,23 @@ def test_heating_adjust_applies_a_new_temperature_once_the_knob_rests(screen, ad
     screen.probe("dropRestart")
 
 
-# ---- MyChanges: after_shot_adjust
+# ---- MyChanges: profile_adjust, after a shot
 
 
-def test_after_shot_adjust_lays_the_values_over_the_graph(screen, machine, backend):
-    """Protects: MyChanges after_shot_adjust: a long press on the shot's graph opens the profile's values
-    under the shot's weight and time, changed in place (a push to edit, the knob to step, a push to set) and
-    marked unsaved; another long press goes back to the graph. The profile is ADJUST_PROFILE, planted as the
-    home's and the last loaded one, and the graph shows a recorded shot."""
+def test_profile_adjust_lays_the_values_over_the_graph(screen, machine, backend):
+    """Protects: MyChanges profile_adjust: holding the knob on the shot's graph opens the profile's values
+    under the shot's weight and time (the full scale's hold: let go early and it drops away), changed in
+    place (a push to edit, the knob to step, a push to set) and marked yellow, SAVE never reading SAVED;
+    another hold goes back to the graph and drops the change. The profile is ADJUST_PROFILE, planted as the home's and the last loaded one, and the graph shows
+    a recorded shot."""
     _, before = backend.get("/api/v1/settings/")
-    if "after_shot_adjust" not in before:
-        pytest.skip("this backend has no after_shot_adjust setting")
-    backend.post("/api/v1/settings/", {"after_shot_adjust": True})
+    if "profile_adjust" not in before:
+        pytest.skip("this backend has no profile_adjust setting")
+    backend.post("/api/v1/settings/", {"profile_adjust": True})
     local = js(screen, "JSON.stringify(Profiles.localProfile)")
     try:
-        wait_for(lambda: js(screen, "String(BackendSettings.value('after_shot_adjust', false))") == "true", 5,
-                 "the Dial to read after_shot_adjust")
+        wait_for(lambda: js(screen, "String(BackendSettings.value('profile_adjust', false))") == "true", 5,
+                 "the Dial to read profile_adjust")
         machine.status(name="remove cup", extracting=True, sensors={"w": 48, "t": 90})
         screen.wait_for_route("brewComplete")
         machine.status(name="purge", extracting=False, sensors={"w": 48, "t": 90})
@@ -403,9 +408,14 @@ def test_after_shot_adjust_lays_the_values_over_the_graph(screen, machine, backe
         js(screen, f"({_FIND_GRAPH}.shot = JSON.parse({json.dumps(json.dumps(shot))}), 'set')")
         wait_for(lambda: screen.probe("graphShown"), 5, "the graph with the shot")
 
-        screen.controls.long_push()
+        # Let go before the pull ends: nothing opens, and the let-go is not a push.
+        screen.controls.hold(0.6)
+        assert not screen.probe("adjustOpen") and not screen.probe("holding")
+        assert screen.route() == "brewComplete"
+
+        screen.controls.hold(1.3)
         wait_for(lambda: screen.probe("adjustOpen"), 2, "the values open")
-        assert screen.probe("adjustRows") == ["Back"] + ADJUST_ROWS[2:]
+        assert screen.probe("adjustRows") == ["Back"] + ADJUST_ROWS[2:-1] + ["Save"]
         screen.wait_for_focus("Temperature")
         screen.wait_for_text("48.0 g in 30.1 s")
 
@@ -420,12 +430,14 @@ def test_after_shot_adjust_lays_the_values_over_the_graph(screen, machine, backe
         assert screen.probe("adjustRows")[-1] == "Save"
         assert sent(screen) == []
 
-        screen.controls.long_push()
+        screen.controls.hold(1.3)
         wait_for(lambda: not screen.probe("adjustOpen"), 2, "back to the graph")
         assert screen.route() == "brewComplete"
+        # Closed without saving: the change made here is gone.
+        assert "Output 38.0 g" in screen.probe("adjustRows")
     finally:
         js(screen, f"Profiles.localProfile = {local}; 'ok'")
-        backend.post("/api/v1/settings/", {"after_shot_adjust": before["after_shot_adjust"]})
+        backend.post("/api/v1/settings/", {"profile_adjust": before["profile_adjust"]})
 
 
 # ---- barometer

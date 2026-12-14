@@ -35,13 +35,14 @@ Item {
     property string optionSelected: "push_to_brew"
     readonly property bool heatingFinished: Stats.name === "click to start"
 
-    // ---- MyChanges: heating_adjust. The loaded profile's temperature, output and variables sit in the list
-    // under AUTO BREW and PUSH TO BREW (HeatingAdjustMenu), changed in place; BREW NOW gives way to a long
-    // press on PUSH TO BREW, so turning down the list can never start the shot. Nothing reaches the machine
+    // ---- MyChanges: profile_adjust, while heating (BrewCompleteScreen has it after the shot). The loaded
+    // profile's temperature, output and variables sit in the list under AUTO BREW and PUSH TO BREW
+    // (HeatingAdjustMenu), changed in place; BREW NOW gives way to holding the knob on PUSH TO BREW (its
+    // fill, as BREW NOW had), so turning down the list can never start the shot. Nothing reaches the machine
     // while the values change: the shot starts with them by aborting and loading the changed profile first
     // (the piston stays down and the heater on, so it is back in seconds), and a new temperature does that
     // as soon as the knob rests, so the heating aims at it. SAVE writes them to the stored profile.
-    readonly property bool adjustOn: BackendSettings.value("heating_adjust", false) === true
+    readonly property bool adjustOn: BackendSettings.value("profile_adjust", false) === true
     readonly property bool adjusting: adjustOn && !(running && running.manual === true)
     // The profile the machine runs, and the stored one the rows are marked against.
     property var running: null
@@ -57,6 +58,9 @@ Item {
     property var pendingProfile: null
     // After a restart: "now" starts the shot as soon as the profile runs, "ready" once it is hot again.
     property string startAfterRestart: ""
+    // The hold on PUSH TO BREW: its fill (0..1), and the click its let-go can still send.
+    property real holdProgress: 0
+    property bool swallowClick: false
 
     readonly property var adjustValueRows: Adjust.valueRows(running)
     readonly property bool pendingChange: adjustValueRows.some(r => Adjust.valueOf(values, r) !== r.value)
@@ -84,6 +88,7 @@ Item {
     readonly property bool dialProbe_restarting: restarting
     readonly property var dialProbe_pendingProfile: pendingProfile
     readonly property bool dialProbe_expanded: expanded
+    readonly property real dialProbe_holdProgress: holdProgress
     // Tests: ends a restart before it loads anything into the emulated backend.
     function dialProbe_dropRestart() {
         restartFailed()
@@ -149,7 +154,7 @@ Item {
         autoStartEffect()
     }
 
-    // ---- heating_adjust
+    // ---- profile_adjust
     // Takes the profile the machine was given: a new one resets the values, the same one again (the
     // last-profile query catching up) only while nothing is changed or being applied.
     function captureProfile() {
@@ -167,6 +172,7 @@ Item {
     }
 
     function adjustTurn(direction) {
+        cancelHold()
         if (restarting) return
         if (editing) {
             stepValue(direction)
@@ -198,11 +204,44 @@ Item {
             startWithValues()
         }
     }
-    // A long press on PUSH TO BREW: the shot now, without waiting for the target (BREW NOW).
-    function adjustHold() {
-        if (restarting || editing) return
+    // Holding the knob on PUSH TO BREW while heating: BREW NOW's fill across the row (darker here, the row
+    // being yellow already), 1 s linear, then the shot without waiting for the target. Let go or turn before
+    // the end and it winds back. The timing is the Dial's own, from the press and the release.
+    function adjustPressDown() {
+        swallowClick = false
+        if (restarting || editing || heatingFinished) return
         const row = adjustRows[adjustIndex]
-        if (row && row.key === "push_to_brew") startWithValues()
+        if (!row || row.key !== "push_to_brew") return
+        windBack.stop()
+        holdFill.from = holdProgress
+        holdFill.duration = 1000 * (1 - holdProgress)
+        holdFill.start()
+    }
+    function cancelHold() {
+        if (!holdFill.running) return
+        holdFill.stop()
+        windBack.start()
+    }
+    NumberAnimation {
+        id: holdFill
+        target: screen
+        property: "holdProgress"
+        to: 1
+        onFinished: {
+            screen.holdProgress = 0
+            // The let-go after the fill can still send a click: it belongs to the hold.
+            screen.swallowClick = true
+            screen.startWithValues()
+        }
+    }
+    NumberAnimation {
+        id: windBack
+        target: screen
+        property: "holdProgress"
+        to: 0
+        duration: 200
+        easing.type: Easing.Bezier
+        easing.bezierCurve: Motion.EASE
     }
     function startWithValues() {
         if (pendingChange) restart(heatingFinished ? "ready" : "now")
@@ -294,16 +333,25 @@ Item {
 
     GestureHandler {
         enabled: !Nav.bubbleInterceptsGesture
+        onPressDown: if (screen.adjusting) screen.adjustPressDown()
+        onPressUp: if (screen.adjusting) screen.cancelHold()
         onClick: {
             if (screen.adjusting) {
+                if (screen.swallowClick) {
+                    screen.swallowClick = false
+                    return
+                }
                 screen.adjustClick()
                 return
             }
             Logic.createStartBrewGestureHandlers(screen.heatingFinished, screen.optionSelected, screen.startBrew).click()
         }
         onLongEncoder: {
+            // While heating the fill is the hold; once hot a long press brews, as a push does.
             if (screen.adjusting) {
-                screen.adjustHold()
+                const row = screen.adjustRows[screen.adjustIndex]
+                if (screen.heatingFinished && !screen.restarting && !screen.editing && row && row.key === "push_to_brew")
+                    screen.startWithValues()
                 return
             }
             Logic.createStartBrewGestureHandlers(screen.heatingFinished, screen.optionSelected, screen.startBrew).longEncoder()
@@ -314,14 +362,14 @@ Item {
     }
 
     // translateX(heatingFinished ? 10 + BUBBLES_WIDTH / 2 : 0), transition transform 0.6s (ease). The
-    // heating_adjust list stays once it is hot, so nothing slides then.
+    // adjust list stays once it is hot, so nothing slides then.
     property real shift: heatingFinished && !adjusting ? 95 : 0
     Behavior on shift {
         NumberAnimation { duration: 600; easing.type: Easing.Bezier; easing.bezierCurve: Motion.EASE }
     }
 
     // ---- left: the bubbles, right-aligned against the middle, centered in the 230 px content. With the
-    // heating_adjust list expanded they grow from the middle of the screen to fill it, dimmed behind the
+    // adjust list expanded they grow from the middle of the screen to fill it, dimmed behind the
     // list: the frames are scaled, not drawn bigger, so it costs nothing more each frame. The clip keeps
     // them under the title, with a fade so they don't end on a hard line.
     Item {
@@ -374,9 +422,9 @@ Item {
     // ---- right
     // The options: CSSTransition "fade-options", in while heating or on AUTO BREW; 600 ms (ease) of height
     // 0 <-> 114, margin-top -20 <-> 0, margin-bottom 0 <-> 20 and opacity, unmounted after leaving.
-    // The heating_adjust list stays in once it is hot, and is a row taller.
+    // The adjust list stays in once it is hot, and is a row taller.
     readonly property bool menuIn: !heatingFinished || optionSelected === "auto_start" || adjusting
-    // The heating_adjust list: four rows, 38 px beside the bubbles and 50 px expanded.
+    // The adjust list: four rows, 38 px beside the bubbles and 50 px expanded.
     readonly property real menuHeight: adjusting ? 4 * (38 + 12 * expandProgress) : 114
     property bool menuMounted: menuIn
     property real menuProgress: menuIn ? 1 : 0
@@ -420,6 +468,7 @@ Item {
                 rows: screen.adjustRows
                 activeIndex: screen.adjustIndex
                 editing: screen.editing
+                holdProgress: screen.holdProgress
                 wide: screen.expandProgress
             }
         }
@@ -589,7 +638,7 @@ Item {
                 font.pixelSize: screen.estimate.big ? 40 : 20
                 font.letterSpacing: screen.estimate.big ? -0.8 : -0.4
             }
-            // heating_adjust: what a long press on PUSH TO BREW does while heating, and the restart running.
+            // profile_adjust: what a long press on PUSH TO BREW does while heating, and the restart running.
             Text {
                 readonly property bool holdHint: screen.adjusting && !screen.heatingFinished
                                                  && screen.adjustRows[screen.adjustIndex]

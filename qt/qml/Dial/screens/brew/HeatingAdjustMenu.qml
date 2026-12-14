@@ -1,4 +1,4 @@
-// The heating screen's list with MyChanges' heating_adjust on (HeatingScreen.qml drives it): AUTO BREW and
+// The heating screen's list with MyChanges' profile_adjust on (HeatingScreen.qml drives it): AUTO BREW and
 // PUSH TO BREW in HeatingOptions' style, then the loaded profile's temperature, output and variables, then
 // SAVE. Four rows show at a time, the list sliding to keep the focused one in view. A variable row shows its
 // name on the left and its value on the right: yellow when it differs from the saved profile, between arrows
@@ -18,6 +18,8 @@ Item {
     property bool editing: false
     property int visibleRows: 4
     property real wide: 0
+    // The hold on PUSH TO BREW (0..1).
+    property real holdProgress: 0
 
     readonly property real rowHeight: 38 + 12 * wide
     readonly property string dialFocusedLabel: rows[activeIndex] ? rows[activeIndex].label : ""
@@ -53,6 +55,15 @@ Item {
                 height: menu.rowHeight
                 radius: 4
                 color: entry.active ? Theme.brandYellow : "transparent"
+
+                // The hold on PUSH TO BREW: BREW NOW's fill from the left, darker than the yellow it covers.
+                Rectangle {
+                    visible: entry.active && entry.row.key === "push_to_brew" && width > 0
+                    width: menu.holdProgress * entry.width
+                    height: entry.height
+                    radius: 4
+                    color: Qt.darker(Theme.brandYellow, 1.45)
+                }
 
                 // AUTO BREW, PUSH TO BREW and SAVE: HeatingOptions' rows.
                 Text {

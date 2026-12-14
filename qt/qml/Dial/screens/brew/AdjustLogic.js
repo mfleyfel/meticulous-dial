@@ -1,6 +1,6 @@
 .pragma library
-// MyChanges: a profile's values changed in place, on the heating screen (heating_adjust) and after a shot
-// (after_shot_adjust). A row is keyed "temperature", "final_weight" or "var:<variable key>"; `values` maps a
+// MyChanges: a profile's values changed in place, on the heating screen and after a shot
+// (profile_adjust). A row is keyed "temperature", "final_weight" or "var:<variable key>"; `values` maps a
 // key to the value chosen, and a key that is missing keeps the profile's.
 
 // The steps and limits of Edit profile (SettingNumerical).
