@@ -117,7 +117,8 @@ def restore_last_profile(screen):
     """The backend's own last profile again: manual_brew plants a manual one, and Brew complete treats a
     shot as manual (and keeps its graph at idle) while that is the last profile."""
     js(screen, "Profiles.refetchLast(); 'ok'")
-    wait_for(lambda: js(screen, "(Profiles.lastProfile && Profiles.lastProfile.profile && Profiles.lastProfile.profile.id === 'manual') ? 'planted' : 'real'") == "real",
+    planted = "['manual', 'e2e-adjust'].indexOf(Profiles.lastProfile.profile.id) >= 0"
+    wait_for(lambda: js(screen, f"(Profiles.lastProfile && Profiles.lastProfile.profile && {planted}) ? 'planted' : 'real'") == "real",
              10, "the backend's last profile")
 
 
@@ -272,6 +273,100 @@ def test_a_double_push_while_heating_aborts(screen, machine):
     assert sent(screen) == ["abort"]
     machine.idle()
     screen.wait_for_route("profileHome")
+
+
+# ---- MyChanges: heating_adjust
+
+ADJUST_PROFILE = {
+    "id": "e2e-adjust", "name": "Adjust", "temperature": 92, "final_weight": 38, "stages": [],
+    "variables": [
+        {"key": "pressure_cap", "name": "Pressure cap", "type": "pressure", "value": 9},
+        {"key": "extraction_flow", "name": "Extraction flow", "type": "flow", "value": 2},
+    ],
+}
+
+ADJUST_ROWS = ["Auto brew", "Push to brew", "Temperature 92.0 °C", "Output 38.0 g", "Pressure cap 9.0 bar",
+               "Extraction flow 2.0 ml/s", "Saved"]
+
+
+@pytest.fixture
+def adjusting(screen, machine, backend):
+    """The heating screen with heating_adjust on and a loaded profile with two variables (planted once the
+    status change refetched the last profile), the focus on AUTO BREW."""
+    _, before = backend.get("/api/v1/settings/")
+    if "heating_adjust" not in before:
+        pytest.skip("this backend has no heating_adjust setting")
+    backend.post("/api/v1/settings/", {"heating_adjust": True})
+    try:
+        wait_for(lambda: js(screen, "String(BackendSettings.value('heating_adjust', false))") == "true", 5,
+                 "the Dial to read heating_adjust")
+        machine.status(name="heating", sensors={"t": 70})
+        screen.wait_for_route("heating")
+        time.sleep(1.0)
+        js(screen, f"Profiles.lastProfile = {{ load_time: 0, profile: {json.dumps(ADJUST_PROFILE)} }}")
+        wait_for(lambda: screen.probe("adjustRows") == ADJUST_ROWS, 3, "the profile's rows")
+        screen.controls.left(2)
+        screen.wait_for_focus("Auto brew")
+        yield machine
+    finally:
+        backend.post("/api/v1/settings/", {"heating_adjust": before["heating_adjust"]})
+
+
+def test_heating_adjust_lists_the_values_and_a_long_press_brews_now(screen, adjusting):
+    """Protects: MyChanges heating_adjust: the profile's temperature, output and variables listed under AUTO
+    BREW and PUSH TO BREW, no BREW NOW, so turning to the end never starts the shot; a long press on PUSH TO
+    BREW does what BREW NOW did (continue while heating), and nowhere else."""
+    screen.controls.right(8)
+    screen.wait_for_focus("Saved")
+    time.sleep(2.5)
+    assert sent(screen) == []
+    screen.controls.long_push()
+    assert sent(screen) == []
+    screen.controls.left(5)
+    screen.wait_for_focus("Push to brew")
+    screen.wait_for_text("Hold to brew now")
+    screen.controls.long_push()
+    wait_for(lambda: sent(screen) == ["continue"], 2, "continue from the long press")
+
+
+def test_heating_adjust_starts_the_shot_with_the_changed_values(screen, adjusting):
+    """Protects: a value changed in place (a push to edit, the knob to step, a push to set), marked unsaved,
+    nothing sent while it changes; the long press then aborts the running profile and loads it with the new
+    value (the load itself waits for idle and is dropped here, as it would start an emulated shot)."""
+    screen.controls.right(4)
+    screen.wait_for_focus("Pressure cap")
+    screen.controls.push()
+    wait_for(lambda: screen.probe("editing"), 2, "editing")
+    screen.controls.right(5)
+    wait_for(lambda: "Pressure cap 9.5 bar" in screen.probe("adjustRows"), 2, "9.5 bar")
+    screen.controls.push()
+    wait_for(lambda: not screen.probe("editing"), 2, "editing set")
+    assert screen.probe("adjustRows")[-1] == "Save"
+    assert sent(screen) == []
+    screen.controls.left(3)
+    screen.wait_for_focus("Push to brew")
+    screen.controls.long_push()
+    wait_for(lambda: sent(screen) == ["abort"], 2, "the abort")
+    assert screen.probe("restarting")
+    pending = screen.probe("pendingProfile")
+    assert pending["temperature"] == 92
+    assert [v["value"] for v in pending["variables"]] == [9.5, 2]
+    screen.probe("dropRestart")
+
+
+def test_heating_adjust_applies_a_new_temperature_once_the_knob_rests(screen, adjusting):
+    """Protects: a new temperature goes to the machine without waiting for the shot: the abort and reload
+    once the knob has rested on it for 1.2 s."""
+    screen.controls.right(2)
+    screen.wait_for_focus("Temperature")
+    screen.controls.push()
+    screen.controls.right(2)
+    wait_for(lambda: "Temperature 93.0 °C" in screen.probe("adjustRows"), 2, "93 °C")
+    time.sleep(0.6)
+    assert sent(screen) == []
+    wait_for(lambda: sent(screen) == ["abort"], 2, "the abort")
+    assert screen.probe("pendingProfile")["temperature"] == 93
+    screen.probe("dropRestart")
 
 
 # ---- barometer

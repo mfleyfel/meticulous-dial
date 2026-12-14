@@ -474,16 +474,16 @@ Item {
                     font.pixelSize: 50
                     font.letterSpacing: -1
                 }
-                // Above the weight, so it shows on the small card too: the vessel recognised, "−" when its
-                // weight is taken off.
+                // Above the weight, so it shows on the small card too: the vessel recognised, "on" when its
+                // weight is taken off, dimmer when not.
                 Text {
                     visible: scale.scaleConnected && scale.detectedVessel !== null
                     x: (parent.width - width) / 2
                     y: weightRow.y - height - 4
                     text: scale.detectedVessel === null ? ""
-                          : scale.subtractingVessel ? "−" + scale.detectedVessel.name : scale.detectedVessel.name + ": off"
+                          : scale.detectedVessel.name + (scale.subtractingVessel ? ": on" : ": off")
                     color: "#e7e7e7"
-                    opacity: scale.subtractingVessel ? 0.6 : 0.35
+                    opacity: scale.subtractingVessel ? 0.85 : 0.35
                     font.family: Theme.fontMono
                     font.pixelSize: 26
                 }

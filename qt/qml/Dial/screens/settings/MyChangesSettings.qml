@@ -1,7 +1,8 @@
 // MyChanges of the Experimental menu, in the bubble: this build's own changes, each listed only on a backend
 // that has its setting. The scale to 0.01 g (scale_two_decimals), a double tare opening the full-screen
 // scale (scale_double_tap_full), the overlay subtracting the vessel it recognises (scale_vessel_subtract),
-// and the vessels themselves (scale_vessels, their own menu: VesselsSettings.qml). Back reopens Experimental.
+// the vessels themselves (scale_vessels, their own menu: VesselsSettings.qml), and the profile's variables on the
+// heating screen (heating_adjust). Back reopens Experimental.
 import QtQuick
 import Dial
 
@@ -17,6 +18,7 @@ Item {
         { key: "scale_double_tap_full", label: "double tap: full scale" },
         { key: "scale_vessel_subtract", label: "subtract vessel" },
         { key: "scale_vessels", label: "vessels" },
+        { key: "heating_adjust", label: "adjust while heating" },
         { key: "back", label: "Back" }
     ]
 
@@ -55,6 +57,9 @@ Item {
                 break
             case "scale_vessel_subtract":
                 if (s) BackendSettings.update({ scale_vessel_subtract: !s.scale_vessel_subtract }).catch(() => {})
+                break
+            case "heating_adjust":
+                if (s) BackendSettings.update({ heating_adjust: !s.heating_adjust }).catch(() => {})
                 break
             case "scale_vessels":
                 Nav.openBubble("vesselsSettings")
