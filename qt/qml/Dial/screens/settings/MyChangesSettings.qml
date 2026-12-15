@@ -2,7 +2,8 @@
 // that has its setting. The scale to 0.01 g (scale_two_decimals), a double tare opening the full-screen
 // scale (scale_double_tap_full), the overlay subtracting the vessel it recognises (scale_vessel_subtract),
 // the vessels themselves (scale_vessels, their own menu: VesselsSettings.qml), and the profile's variables on the
-// heating screen and after a shot (profile_adjust). Back reopens Experimental.
+// heating screen and after a shot (profile_adjust), and the last shot's ghost on the gauge and the graph
+// (shot_ghost). Back reopens Experimental.
 import QtQuick
 import Dial
 
@@ -19,6 +20,7 @@ Item {
         { key: "scale_vessel_subtract", label: "subtract vessel" },
         { key: "scale_vessels", label: "vessels" },
         { key: "profile_adjust", label: "adjust profile values" },
+        { key: "shot_ghost", label: "ghost of last shot" },
         { key: "back", label: "Back" }
     ]
 
@@ -60,6 +62,9 @@ Item {
                 break
             case "profile_adjust":
                 if (s) BackendSettings.update({ profile_adjust: !s.profile_adjust }).catch(() => {})
+                break
+            case "shot_ghost":
+                if (s) BackendSettings.update({ shot_ghost: !s.shot_ghost }).catch(() => {})
                 break
             case "scale_vessels":
                 Nav.openBubble("vesselsSettings")

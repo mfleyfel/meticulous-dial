@@ -465,6 +465,64 @@ def test_the_barometer_reads_the_running_shot(screen, machine):
     screen.wait_for_text("Retracting")
 
 
+# Finds the Barometer on the route shown (TestServer's eval scope: `router`).
+_FIND_BAROMETER = ("(function(){ function find(it) { if (!it) return null;"
+                   " if (it.hasOwnProperty('ghostSamples') && it.hasOwnProperty('needleDeg')) return it;"
+                   " const k = it.children; for (let i = 0; i < k.length; i++) { const f = find(k[i]); if (f) return f }"
+                   " return null } return find(router.current) })()")
+
+
+def test_shot_ghost_rides_along_on_the_barometer(screen, machine, backend):
+    """Protects: MyChanges shot_ghost: the last shot of the profile on the gauge, a faint needle at its
+    pressure at the same profile time and the cup's weight against its weight then; past its end, its
+    weight and time. The last shot is a recorded one, planted once the gauge's own history query is done."""
+    _, before = backend.get("/api/v1/settings/")
+    if "shot_ghost" not in before:
+        pytest.skip("this backend has no shot_ghost setting")
+    backend.post("/api/v1/settings/", {"shot_ghost": True})
+    try:
+        wait_for(lambda: js(screen, "String(BackendSettings.value('shot_ghost', false))") == "true", 5,
+                 "the Dial to read shot_ghost")
+        machine.status(name="Infusion", extracting=True, profile_time=0,
+                       sensors={"p": 0, "f": 0, "w": 0, "g": 0, "t": 90})
+        screen.wait_for_route("barometer")
+        time.sleep(1.5)
+        # Every 250 ms from 53 ms: 0.2 bar and 0.4 g more each, the pressure up to 9 bar; 120 samples.
+        shot = a_recorded_shot()
+        js(screen, f"{_FIND_BAROMETER}.ghostSamples = {json.dumps(shot['data'])}; 'ok'")
+        wait_for(lambda: screen.probe("ghostShown"), 2, "the ghost")
+
+        # Sample 40: 8.0 bar and 16.0 g.
+        machine.stats(name="Infusion", extracting=True, profile_time=53 + 40 * 250,
+                      sensors={"p": 8.5, "f": 2, "w": 17.4, "g": 1, "t": 90})
+        wait_for(lambda: screen.probe("ghostLine") == "+1.4 g vs last shot", 2, "the weight against the ghost")
+        assert screen.probe("ghostDeg") == round(120 + 8.0 / 21 * 300)
+        screen.wait_for_text("+1.4 g vs last shot")
+        machine.stats(name="Infusion", extracting=True, profile_time=53 + 40 * 250,
+                      sensors={"p": 8.5, "f": 2, "w": 15.0, "g": 1, "t": 90})
+        wait_for(lambda: screen.probe("ghostLine") == "-1.0 g vs last shot", 2, "behind the ghost")
+
+        # Past its end (sample 120: 48.0 g at 30.053 s).
+        machine.stats(name="Infusion", extracting=True, profile_time=40000,
+                      sensors={"p": 9, "f": 2, "w": 50, "g": 1, "t": 90})
+        wait_for(lambda: screen.probe("ghostLine") == "Last shot: 48.0 g in 30.1 s", 2, "the ghost's end")
+    finally:
+        backend.post("/api/v1/settings/", {"shot_ghost": before["shot_ghost"]})
+
+
+def test_the_shot_graph_draws_the_shot_before_under_this_one(screen):
+    """Protects: MyChanges shot_ghost on the graph: the shot before, faint, under the shot shown."""
+    shot = a_recorded_shot()
+    show_shot_on_the_graph(screen, shot)
+    assert not screen.probe("ghostCurves")
+    ghost = a_recorded_shot(n=100, weight=lambda i: round(i * 0.5, 1))
+    answer = screen.c.call({"cmd": "eval", "js": f"({_FIND_GRAPH}.ghostShot = JSON.parse({json.dumps(json.dumps(ghost))}), 'set')"})
+    assert answer["value"] == "set", answer
+    wait_for(lambda: screen.probe("ghostCurves"), 2, "the ghost's curves")
+    screen.controls.push()
+    screen.wait_for_route("profileHome")
+
+
 def test_a_double_push_on_the_barometer_finishes_a_stage_and_aborts_the_retract(screen, machine):
     """Protects: ending a shot early without losing it (brewDoubleClick.ts): "finish" inside a profile
     stage, only on the barometer; "abort" during the machine's own stages."""
