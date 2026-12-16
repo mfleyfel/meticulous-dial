@@ -9,8 +9,8 @@ name: Met Mods pre-release
 # parses, every route opens); not its backend contract, which checks against
 # Meticulous' backend and so cannot know this fork's settings.
 #
-# A pre-release reaches nobody by itself: install-met-mods.sh installs the
-# latest release, and pre-releases only with --pre. A push that only changes
+# A pre-release reaches nobody by itself: install-met-mods.ps1 installs the
+# latest release, and pre-releases only with -Pre. A push that only changes
 # the install script or the README builds nothing (met-mods-release.yml
 # publishes the build before it). A tag that already has a release is left
 # alone, so a re-run never replaces a build that may have been tested.
@@ -24,7 +24,7 @@ on:
       - alpha
       - 'gates/**'
     paths-ignore:
-      - install-met-mods.sh
+      - install-met-mods.ps1
       - README.md
   workflow_dispatch:
 

@@ -24,16 +24,18 @@ Experimental → Met Mods:
 
 ### Install
 
-Turn on SSH in config → Advanced Settings, where ROOT PASSWORD shows the
-password. Log in to the machine as root and run:
+From a Windows PC on the same network as the machine. Turn on SSH in the
+Dial's config → Advanced Settings, where ROOT PASSWORD shows the password the
+script asks for. In PowerShell:
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/mfleyfel/meticulous-dial/main/install-met-mods.sh -o /tmp/install-met-mods.sh
-sh /tmp/install-met-mods.sh
+```powershell
+irm https://raw.githubusercontent.com/mfleyfel/meticulous-dial/main/install-met-mods.ps1 -OutFile install-met-mods.ps1
+powershell -ExecutionPolicy Bypass -File .\install-met-mods.ps1 -Machine <machine's address>
 ```
 
-It installs the latest release of the Dial and of the backend, only on an idle
-machine, and refuses a download that doesn't match its SHA-256.
+It downloads the latest release of the Dial and of the backend to the PC,
+checks each against its SHA-256, copies them to the machine and installs them
+there, only when the machine is idle. Run the second line again to update.
 
 An OS update boots a fresh image with Meticulous' own packages, which removes
 Met Mods. Your settings and vessels are kept; run the script again to get
@@ -43,8 +45,8 @@ Met Mods back.
 
 Every push to a branch other than `main` (or the copies of Meticulous'
 branches) here and in the backend fork builds a pre-release,
-`met-mods-<commit>`. `sh /tmp/install-met-mods.sh --pre` installs the newest
-ones, for testing.
+`met-mods-<commit>`. The script's `-Pre` installs the newest ones, for
+testing.
 
 Merging a tested branch into `main` makes its pre-release the latest release,
 unchanged: what's released is the build that was tested. Merge with a merge

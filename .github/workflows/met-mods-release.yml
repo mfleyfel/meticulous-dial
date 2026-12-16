@@ -9,7 +9,7 @@ name: Met Mods release
 # after a fast-forward. Squash and rebase merges make new commits that no
 # pre-release was built from: the job fails and releases nothing. So does a
 # merge whose pre-release is still building; re-run the job once it is built.
-# A commit that only changes install-met-mods.sh or the README builds no
+# A commit that only changes install-met-mods.ps1 or the README builds no
 # pre-release, so the build before it is the one published.
 on:
   push:
@@ -34,7 +34,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           # Files whose changes build no pre-release.
-          UNBUILT: "install-met-mods.sh README.md"
+          UNBUILT: "install-met-mods.ps1 README.md"
         run: |
           parents=$(gh api "repos/$GH_REPO/commits/$GITHUB_SHA" --jq '.parents[].sha')
           merged=$(echo "$parents" | sed -n 2p)
