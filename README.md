@@ -5,10 +5,12 @@ The UI on the Meticulous espresso machine's round display, in Qt Quick 6.4
 host in `qt/src`, the UI in `qt/qml`. It ships as the arm64 package
 `meticulous-dial`, which meticulous-machine builds and installs in the image.
 
-## MyChanges
+## Met Mods
+
+**Unofficial.** Met Mods are not made, tested or supported by Meticulous.
 
 This fork adds the following to the Dial and its backend, each with a switch in
-Experimental → MyChanges:
+Experimental → Met Mods:
 
 - **scale 0.01 g**: the weight to two decimals.
 - **double tare**: a double tare opens the full scale.
@@ -26,28 +28,30 @@ Turn on SSH in config → Advanced Settings, where ROOT PASSWORD shows the
 password. Log in to the machine as root and run:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/mfleyfel/meticulous-dial/main/install-mychanges.sh -o /tmp/install-mychanges.sh
-sh /tmp/install-mychanges.sh
+curl -fsSL https://raw.githubusercontent.com/mfleyfel/meticulous-dial/main/install-met-mods.sh -o /tmp/install-met-mods.sh
+sh /tmp/install-met-mods.sh
 ```
 
 It installs the latest release of the Dial and of the backend, only on an idle
 machine, and refuses a download that doesn't match its SHA-256.
 
 An OS update boots a fresh image with Meticulous' own packages, which removes
-MyChanges. Your settings and vessels are kept; run the script again to get
-MyChanges back.
+Met Mods. Your settings and vessels are kept; run the script again to get
+Met Mods back.
 
 ### Releases
 
 Every push to a branch other than `main` (or the copies of Meticulous'
 branches) here and in the backend fork builds a pre-release,
-`mychanges-<commit>`. `sh /tmp/install-mychanges.sh --pre` installs the newest
+`met-mods-<commit>`. `sh /tmp/install-met-mods.sh --pre` installs the newest
 ones, for testing.
 
 Merging a tested branch into `main` makes its pre-release the latest release,
 unchanged: what's released is the build that was tested. Merge with a merge
 commit or a fast-forward: a squash or rebase merge has no pre-release, and
 releases nothing.
+
+## Building
 
 - Build, run on a PC, deploy to a machine, package:
   [docs/qt-migration/README.md](docs/qt-migration/README.md)

@@ -275,7 +275,7 @@ def test_a_double_push_while_heating_aborts(screen, machine):
     screen.wait_for_route("profileHome")
 
 
-# ---- MyChanges: profile_adjust, while heating
+# ---- Met Mods: profile_adjust, while heating
 
 ADJUST_PROFILE = {
     "id": "e2e-adjust", "name": "Adjust", "temperature": 92, "final_weight": 38, "stages": [],
@@ -313,7 +313,7 @@ def adjusting(screen, machine, backend):
 
 
 def test_profile_adjust_lists_the_values_and_holding_push_to_brew_brews_now(screen, adjusting):
-    """Protects: MyChanges profile_adjust: the profile's temperature, output and variables listed under AUTO
+    """Protects: Met Mods profile_adjust: the profile's temperature, output and variables listed under AUTO
     BREW and PUSH TO BREW, no BREW NOW, so turning to the end never starts the shot; holding the knob on PUSH
     TO BREW fills the row for 1 s and does what BREW NOW did (continue while heating), letting go before the
     end winds it back, and the hold does nothing elsewhere. The list expands across the screen past PUSH TO
@@ -377,11 +377,11 @@ def test_profile_adjust_applies_a_new_temperature_once_the_knob_rests(screen, ad
     screen.probe("dropRestart")
 
 
-# ---- MyChanges: profile_adjust, after a shot
+# ---- Met Mods: profile_adjust, after a shot
 
 
 def test_profile_adjust_lays_the_values_over_the_graph(screen, machine, backend):
-    """Protects: MyChanges profile_adjust: holding the knob on the shot's graph opens the profile's values
+    """Protects: Met Mods profile_adjust: holding the knob on the shot's graph opens the profile's values
     under the shot's weight and time (the full scale's hold: let go early and it drops away), changed in
     place (a push to edit, the knob to step, a push to set) and marked yellow, SAVE never reading SAVED;
     another hold goes back to the graph and drops the change. The profile is ADJUST_PROFILE, planted as the home's and the last loaded one, and the graph shows
@@ -473,7 +473,7 @@ _FIND_BAROMETER = ("(function(){ function find(it) { if (!it) return null;"
 
 
 def test_the_ghost_rides_along_on_the_barometer(screen, machine, backend):
-    """Protects: MyChanges Profile Features (profile_adjust): the last shot of the profile on the gauge, a faint needle at its
+    """Protects: Met Mods Profile Features (profile_adjust): the last shot of the profile on the gauge, a faint needle at its
     pressure at the same profile time and the cup's weight against its weight then; past its end, its
     weight and time. The last shot is a recorded one, planted once the gauge's own history query is done."""
     _, before = backend.get("/api/v1/settings/")
@@ -511,7 +511,7 @@ def test_the_ghost_rides_along_on_the_barometer(screen, machine, backend):
 
 
 def test_the_shot_graph_draws_the_shot_before_under_this_one(screen):
-    """Protects: MyChanges Profile Features (profile_adjust) on the graph: the shot before, faint, under the shot shown."""
+    """Protects: Met Mods Profile Features (profile_adjust) on the graph: the shot before, faint, under the shot shown."""
     shot = a_recorded_shot()
     show_shot_on_the_graph(screen, shot)
     assert not screen.probe("ghostCurves")

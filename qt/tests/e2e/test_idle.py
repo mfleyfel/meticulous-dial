@@ -803,7 +803,7 @@ def test_the_overlay_shows_the_weight_padded_to_five_characters(under_snake):
 
 
 def test_the_overlay_shows_two_decimals_with_scale_two_decimals(under_snake, backend):
-    """Protects: the MyChanges scale_two_decimals setting reaching the overlay: the weight to 0.01 g,
+    """Protects: the Met Mods scale_two_decimals setting reaching the overlay: the weight to 0.01 g,
     zero-padded to six characters (Scale.qml's padLength); without it the setting changes nothing."""
     _, before = backend.get("/api/v1/settings/")
     if "scale_two_decimals" not in before:
@@ -842,7 +842,7 @@ def save_vessel_settings(backend, client, change):
 
 
 def test_the_overlay_names_and_subtracts_the_vessel_it_recognises(under_snake, backend):
-    """Protects: the MyChanges vessels: a reading from a vessel's weight (less half a gram) to 50 g more is
+    """Protects: the Met Mods vessels: a reading from a vessel's weight (less half a gram) to 50 g more is
     that vessel, the heavier one where two match, named over the weight whether or not it is subtracted;
     with scale_vessel_subtract its weight is taken off (at least 0). A reading no vessel matches names none
     and is shown as it is."""
@@ -904,7 +904,7 @@ def test_a_twist_on_the_full_scale_toggles_the_subtraction_once(under_snake, bac
 
 
 def test_a_double_tare_opens_the_full_scale_with_scale_double_tap_full(under_snake, backend):
-    """Protects: the MyChanges scale_double_tap_full setting: a double tare opens the full scale from closed
+    """Protects: the Met Mods scale_double_tap_full setting: a double tare opens the full scale from closed
     and from small, without taring, and the next double tare closes it as before; nothing leaks to the
     screen under it. Without the setting a double tare only closes (the test above)."""
     _, before = backend.get("/api/v1/settings/")

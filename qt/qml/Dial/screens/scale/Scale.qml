@@ -4,9 +4,9 @@
 //   - tare held 250 ms: opens the small scale and pulls it up 20 px for 0.7 s; at the end it grows to the
 //     full screen (modal: main.qml disables the router and the bubble while `visibility` is "full").
 //     Letting go during the pull springs it back.
-//   - double tare with the MyChanges scale_double_tap_full setting: opens the full screen straight away,
+//   - double tare with the Met Mods scale_double_tap_full setting: opens the full screen straight away,
 //     from closed or small (the full one still closes).
-//   - names a MyChanges vessel it recognises over the weight, and with scale_vessel_subtract shows the
+//   - names a Met Mods vessel it recognises over the weight, and with scale_vessel_subtract shows the
 //     weight less the vessel's (see detectedVessel). On the full screen a twist of the knob turns the
 //     subtraction on or off, once per twist (see twist()).
 //   - with scale_vessel_subtract, on the heating screen: opens the small scale by itself once a saved vessel
@@ -385,13 +385,13 @@ Item {
     // as in React).
     readonly property real weight: Stats.sensors.w || 0
     readonly property bool scaleConnected: !isNaN(weight)
-    // The MyChanges scale_two_decimals setting: 0.01 g, padded to six characters (000.00) in digits
+    // The Met Mods scale_two_decimals setting: 0.01 g, padded to six characters (000.00) in digits
     // 5/6 the size, so the row keeps the width of 000.0. Shots never show it: a shot starting closes
     // the scale.
     readonly property bool twoDecimals: BackendSettings.value("scale_two_decimals", false) === true
     readonly property int padLength: twoDecimals ? 6 : 5
     readonly property int weightPixelSize: twoDecimals ? 92 : 110
-    // The MyChanges vessels (scale_vessels): a reading from a vessel's weight to 50 g more is that vessel
+    // The Met Mods vessels (scale_vessels): a reading from a vessel's weight to 50 g more is that vessel
     // with up to 50 g in it, so the vessel and the beans go on together, with no tare first. Half a gram
     // under still counts, for the scale's drift. Where two vessels' ranges overlap the heavier one wins.
     // The vessel is always named over the weight; with scale_vessel_subtract its weight is taken off (never

@@ -6,7 +6,7 @@
 // a click puts it away. A manual brew holds the graph by itself (the quick menu offers to save it) until
 // that click, and rests on the idle screen after the idle timeout. A click answers "click to purge".
 //
-// MyChanges' profile_adjust, after a shot: holding the knob on the graph brings up a panel with the profile's
+// Met Mods' profile_adjust, after a shot: holding the knob on the graph brings up a panel with the profile's
 // temperature, output and variables (HeatingAdjustMenu, expanded) under the shot's weight and time, to
 // change in place. They start from the profile the shot ran with, so values changed while heating and not
 // saved are yellow here, as is anything changed here: what SAVE writes to the profile before it closes the

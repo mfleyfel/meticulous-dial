@@ -1,5 +1,5 @@
 .pragma library
-// MyChanges: a profile's values changed in place, on the heating screen and after a shot
+// Met Mods: a profile's values changed in place, on the heating screen and after a shot
 // (profile_adjust). A row is keyed "temperature", "final_weight" or "var:<variable key>"; `values` maps a
 // key to the value chosen, and a key that is missing keeps the profile's.
 

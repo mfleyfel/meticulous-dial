@@ -6,7 +6,7 @@
 // behind it while the knob turns, and "Target x.x bar" under the value. It goes home once the machine is
 // idle; a double click finishes the shot during a profile stage (the only screen allowed to), else aborts.
 //
-// MyChanges' Profile Features (profile_adjust): the last shot of the running profile, from the history, rides along. A faint
+// Met Mods' Profile Features (profile_adjust): the last shot of the running profile, from the history, rides along. A faint
 // needle shows its pressure at the same point of the profile, and the line under the value says how far
 // the cup's weight is ahead of or behind it; past its end the line gives its weight and time instead. Not
 // for manual brews, which have nothing to compare with.

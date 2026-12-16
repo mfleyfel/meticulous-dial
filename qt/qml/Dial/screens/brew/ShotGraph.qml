@@ -33,7 +33,7 @@ Item {
 
     property bool loading: false
     property var shot: undefined
-    // MyChanges' Profile Features (profile_adjust): the profile's shot before this one, drawn faintly under it on the same time
+    // Met Mods' Profile Features (profile_adjust): the profile's shot before this one, drawn faintly under it on the same time
     // scale (cut at this shot's end), or undefined.
     readonly property bool ghostOn: BackendSettings.value("profile_adjust", false) === true
     property var ghostShot: undefined

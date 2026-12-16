@@ -1,10 +1,10 @@
-// The vessels of MyChanges, in the bubble: the weighing vessels the scale overlay recognises and can
+// The vessels of Met Mods, in the bubble: the weighing vessels the scale overlay recognises and can
 // subtract (scale_vessels, each { name, weight }), the heaviest first, under "use vessels"
 // (scale_vessel_subtract: the overlay takes off a vessel's weight, and opens for it on the heating screen,
 // only while it is on). A vessel opens its own entries:
 // its weight saved again from the scale's reading, renamed on the circle keyboard (over the whole screen),
 // or deleted. "add vessel" saves the scale's reading, shown live, then asks for a name; a reading under
-// 1 g is an empty scale and saves nothing. Back reopens MyChanges.
+// 1 g is an empty scale and saves nothing. Back reopens Met Mods.
 import QtQuick
 import Dial
 

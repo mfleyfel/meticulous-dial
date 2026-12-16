@@ -1,6 +1,6 @@
 // Experimental of the quick settings (src/components/Settings/Experimental.tsx), in the bubble: features
 // not yet part of the product, one menu away. Manual mode closes the bubble (still intercepting, so the
-// release of this press cannot click through on the setup screen) and opens the manual setup. MyChanges
+// release of this press cannot click through on the setup screen) and opens the manual setup. Met Mods
 // opens this build's own toggles (MyChangesSettings.qml).
 import QtQuick
 import Dial
@@ -12,7 +12,7 @@ Item {
 
     readonly property var options: [
         { key: "manual_mode", label: "Manual mode" },
-        { key: "my_changes", label: "MyChanges" },
+        { key: "my_changes", label: "Met Mods" },
         { key: "back", label: "Back" }
     ]
 

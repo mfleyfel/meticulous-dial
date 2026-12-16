@@ -35,7 +35,7 @@ Item {
     property string optionSelected: "push_to_brew"
     readonly property bool heatingFinished: Stats.name === "click to start"
 
-    // ---- MyChanges: profile_adjust, while heating (BrewCompleteScreen has it after the shot). The loaded
+    // ---- Met Mods: profile_adjust, while heating (BrewCompleteScreen has it after the shot). The loaded
     // profile's temperature, output and variables sit in the list under AUTO BREW and PUSH TO BREW
     // (HeatingAdjustMenu), changed in place; BREW NOW gives way to holding the knob on PUSH TO BREW (its
     // fill, as BREW NOW had), so turning down the list can never start the shot. Nothing reaches the machine

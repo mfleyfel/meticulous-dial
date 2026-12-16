@@ -119,7 +119,7 @@ QtObject {
         unlock: { url: s("misc/UnlockScreen.qml"), bottomStatusHidden: true, ignoreAsPrevious: true },
         // A submenu of Experimental, in the bubble: this build's own changes, each with its toggle.
         myChangesSettings: { url: s("settings/MyChangesSettings.qml"), bottomStatusHidden: true },
-        // A submenu of MyChanges, in the bubble: the weighing vessels the scale recognises.
+        // A submenu of Met Mods, in the bubble: the weighing vessels the scale recognises.
         vesselsSettings: { url: s("settings/VesselsSettings.qml"), bottomStatusHidden: true }
     })
 

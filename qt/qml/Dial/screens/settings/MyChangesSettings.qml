@@ -1,4 +1,4 @@
-// MyChanges of the Experimental menu, in the bubble: this build's own changes, each listed only on a backend
+// Met Mods of the Experimental menu, in the bubble: this build's own changes, each listed only on a backend
 // that has its setting, with what it does scrolling under the bar. The scale to 0.01 g (scale_two_decimals),
 // a double tare opening the full-screen scale (scale_double_tap_full), the vessels (scale_vessels, their own
 // menu with its own switch: VesselsSettings.qml), and the profile features (profile_adjust): the profile's

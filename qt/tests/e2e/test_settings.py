@@ -317,13 +317,13 @@ def open_experimental(screen):
 def test_experimental_opens_the_manual_setup(screen):
     """Protects: the Experimental menu's entries in order, and Manual mode opening the manual setup."""
     open_experimental(screen)
-    assert walk(screen) == ["Manual mode", "MyChanges", "Back"]
+    assert walk(screen) == ["Manual mode", "Met Mods", "Back"]
     screen.select("Manual mode")
     screen.wait_for_bubble_closed()
     screen.wait_for_route("manualSetup", timeout_s=5)
 
 
-# ---- MyChanges (a submenu of Experimental)
+# ---- Met Mods (a submenu of Experimental)
 
 MY_TOGGLES = [("scale_two_decimals", "scale 0.01 g"), ("scale_double_tap_full", "double tare"),
               ("profile_adjust", "Profile Features")]
@@ -341,12 +341,12 @@ MY_DESCRIPTIONS = [
 
 def open_my_changes(screen):
     open_experimental(screen)
-    screen.select("MyChanges")
+    screen.select("Met Mods")
     screen.wait_for_bubble("myChangesSettings")
 
 
 def test_my_changes_lists_its_entries_and_goes_back_to_experimental(screen, backend):
-    """Protects: MyChanges' entries in order with their values, each only on a backend with its setting,
+    """Protects: Met Mods' entries in order with their values, each only on a backend with its setting,
     and Back reopening Experimental."""
     s = settings(backend)
     open_my_changes(screen)
@@ -362,7 +362,7 @@ def test_my_changes_lists_its_entries_and_goes_back_to_experimental(screen, back
 
 
 def test_my_changes_describes_the_focused_entry_under_the_bar(screen, backend):
-    """Protects: the line under the bar saying what the focused MyChanges entry does, changing as the knob
+    """Protects: the line under the bar saying what the focused Met Mods entry does, changing as the knob
     turns; Back has none."""
     s = settings(backend)
     open_my_changes(screen)
@@ -398,7 +398,7 @@ def open_vessels(screen):
 
 def test_vessels_lists_them_and_deletes_one(screen, backend, restore):
     """Protects: the vessels menu: each vessel with its weight, "add vessel" with the scale's reading,
-    a vessel's own entries, delete saving the list without it, and Back reopening MyChanges.
+    a vessel's own entries, delete saving the list without it, and Back reopening Met Mods.
 
     Limit: the emulated scale reads about 0 g, and its readings replace any set in the Dial, so adding a
     vessel and saving its weight again, and naming it on the keyboard, are only seen on a machine."""
@@ -434,7 +434,7 @@ def test_add_vessel_ignores_an_empty_scale(screen, backend, restore):
 
 @pytest.mark.parametrize("key,label", MY_TOGGLES)
 def test_my_changes_toggles_its_setting(screen, backend, restore, key, label):
-    """Protects: turning each of MyChanges' settings on and off at the Dial: without it the setting is in
+    """Protects: turning each of Met Mods' settings on and off at the Dial: without it the setting is in
     the backend but out of reach."""
     s = settings(backend)
     if key not in s:

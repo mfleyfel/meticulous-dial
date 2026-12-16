@@ -1,4 +1,4 @@
-// The heating screen's list with MyChanges' profile_adjust on (HeatingScreen.qml drives it): AUTO BREW and
+// The heating screen's list with Met Mods' profile_adjust on (HeatingScreen.qml drives it): AUTO BREW and
 // PUSH TO BREW in HeatingOptions' style, then the loaded profile's temperature, output and variables, then
 // SAVE. Four rows show at a time, the list sliding to keep the focused one in view. A variable row shows its
 // name on the left and its value on the right: yellow when it differs from the saved profile, between arrows

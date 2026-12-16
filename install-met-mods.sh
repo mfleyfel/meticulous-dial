@@ -1,13 +1,13 @@
 #!/bin/sh
-# Installs MyChanges on a Meticulous machine: the latest release of the Dial and of the backend, each a
+# Installs Met Mods on a Meticulous machine: the latest release of the Dial and of the backend, each a
 # build that was tested before it was merged into main, and checked against its .sha256. Run it on the
 # machine as root:
 #
-#   curl -fsSL https://raw.githubusercontent.com/mfleyfel/meticulous-dial/main/install-mychanges.sh -o /tmp/install-mychanges.sh
-#   sh /tmp/install-mychanges.sh
+#   curl -fsSL https://raw.githubusercontent.com/mfleyfel/meticulous-dial/main/install-met-mods.sh -o /tmp/install-met-mods.sh
+#   sh /tmp/install-met-mods.sh
 #
 # --pre installs the newest pre-releases instead: the untested builds of the latest pushes, for testing.
-# It changes nothing unless the machine is idle. MYCHANGES_FORCE=1 skips that check, for a machine whose
+# It changes nothing unless the machine is idle. MET_MODS_FORCE=1 skips that check, for a machine whose
 # backend is not answering.
 set -eu
 
@@ -76,7 +76,7 @@ backend_tag=$(release_tag "$BACKEND_REPO") || fail "Couldn't ask GitHub for the 
 [ -n "$backend_tag" ] || fail "The backend has no $kind yet."
 
 # ---- idle
-if [ "${MYCHANGES_FORCE:-}" != 1 ]; then
+if [ "${MET_MODS_FORCE:-}" != 1 ]; then
     # The backend's own status, from its Socket.IO polling transport.
     state=$(python3 - <<'EOF'
 import json
@@ -103,7 +103,7 @@ while time.time() < end:
                 raise SystemExit
 EOF
 ) || state=""
-    [ -n "$state" ] || fail "Couldn't read the machine's state from the backend. MYCHANGES_FORCE=1 installs anyway."
+    [ -n "$state" ] || fail "Couldn't read the machine's state from the backend. MET_MODS_FORCE=1 installs anyway."
     [ "$state" = idle ] || fail "The machine is busy ($state). Run it again once it's idle."
 fi
 
@@ -133,4 +133,4 @@ for service in meticulous-backend meticulous-dial; do
 done
 
 dpkg-query -W -f '${Package} ${Version}\n' meticulous-backend meticulous-dial
-echo "MyChanges is installed. Its settings are in Experimental, MyChanges."
+echo "Met Mods is installed. Its settings are in Experimental, Met Mods."
