@@ -472,17 +472,17 @@ _FIND_BAROMETER = ("(function(){ function find(it) { if (!it) return null;"
                    " return null } return find(router.current) })()")
 
 
-def test_shot_ghost_rides_along_on_the_barometer(screen, machine, backend):
-    """Protects: MyChanges shot_ghost: the last shot of the profile on the gauge, a faint needle at its
+def test_the_ghost_rides_along_on_the_barometer(screen, machine, backend):
+    """Protects: MyChanges Profile Features (profile_adjust): the last shot of the profile on the gauge, a faint needle at its
     pressure at the same profile time and the cup's weight against its weight then; past its end, its
     weight and time. The last shot is a recorded one, planted once the gauge's own history query is done."""
     _, before = backend.get("/api/v1/settings/")
-    if "shot_ghost" not in before:
-        pytest.skip("this backend has no shot_ghost setting")
-    backend.post("/api/v1/settings/", {"shot_ghost": True})
+    if "profile_adjust" not in before:
+        pytest.skip("this backend has no profile_adjust setting")
+    backend.post("/api/v1/settings/", {"profile_adjust": True})
     try:
-        wait_for(lambda: js(screen, "String(BackendSettings.value('shot_ghost', false))") == "true", 5,
-                 "the Dial to read shot_ghost")
+        wait_for(lambda: js(screen, "String(BackendSettings.value('profile_adjust', false))") == "true", 5,
+                 "the Dial to read profile_adjust")
         machine.status(name="Infusion", extracting=True, profile_time=0,
                        sensors={"p": 0, "f": 0, "w": 0, "g": 0, "t": 90})
         screen.wait_for_route("barometer")
@@ -507,11 +507,11 @@ def test_shot_ghost_rides_along_on_the_barometer(screen, machine, backend):
                       sensors={"p": 9, "f": 2, "w": 50, "g": 1, "t": 90})
         wait_for(lambda: screen.probe("ghostLine") == "Last shot: 48.0 g in 30.1 s", 2, "the ghost's end")
     finally:
-        backend.post("/api/v1/settings/", {"shot_ghost": before["shot_ghost"]})
+        backend.post("/api/v1/settings/", {"profile_adjust": before["profile_adjust"]})
 
 
 def test_the_shot_graph_draws_the_shot_before_under_this_one(screen):
-    """Protects: MyChanges shot_ghost on the graph: the shot before, faint, under the shot shown."""
+    """Protects: MyChanges Profile Features (profile_adjust) on the graph: the shot before, faint, under the shot shown."""
     shot = a_recorded_shot()
     show_shot_on_the_graph(screen, shot)
     assert not screen.probe("ghostCurves")
@@ -944,3 +944,70 @@ def test_aborting_the_retract_raises_the_piston_and_returns_home(screen, backend
     last_barometer = len(seen) - 1 - seen[::-1].index("barometer")
     assert seen[last_barometer:][:2] == ["barometer", "manual-purge"], seen
     screen.wait_for_route("profileHome", timeout_s=60)
+
+
+# ---- scale_vessel_subtract: the small scale for a vessel on the heating screen
+
+# The scale overlay, mounted once over everything (TestServer's eval scope: `root`).
+_SCALE = ("(function(){ for (let i = 0; i < root.children.length; i++) { const c = root.children[i];"
+          " if (c.item && typeof c.item.scaleProbe === 'function') return c.item } return null })()")
+
+
+def scale_probe(screen):
+    return json.loads(js(screen, f"JSON.stringify({_SCALE}.scaleProbe())"))
+
+
+def save_dial_settings(screen, backend, change):
+    backend.post("/api/v1/settings/", change)
+    for key, value in change.items():
+        wait_for(lambda: json.loads(js(screen, f"JSON.stringify(BackendSettings.value('{key}', null))")) == value,
+                 5, f"the Dial to read {key}")
+
+
+def test_a_vessel_opens_the_small_scale_while_heating(screen, machine, backend):
+    """Protects: with scale_vessel_subtract, a saved vessel on the scale opening the small scale on the
+    heating screen (no tare), keeping it open past the usual 10 s, and closing it 5 s after the vessel comes
+    off; closed by hand, it stays closed until the vessel has been off. The emulated scale reads about 0 g
+    and replaces any reading set here, so a vessel saved at the reading is put on, one 60 g over it is
+    taken off."""
+    _, before = backend.get("/api/v1/settings/")
+    if "scale_vessels" not in before:
+        pytest.skip("this backend has no scale_vessels setting")
+    reading = float(js(screen, "String(Stats.sensors.w || 0)"))
+    cup = {"name": "cup", "weight": max(round(reading, 2) + 0.2, 0.2)}
+    jar = {"name": "jar", "weight": round(reading, 2) + 60}
+    try:
+        save_dial_settings(screen, backend, {"scale_vessels": [jar], "scale_vessel_subtract": True})
+        js(screen, f"(function(){{ const s = {_SCALE}; s.closeScale(); s.setScaleState('closed_cold', '');"
+                   " s.emittedActions = [] })(); 'ok'")
+        machine.status(name="heating", sensors={"t": 70})
+        screen.wait_for_route("heating")
+
+        save_dial_settings(screen, backend, {"scale_vessels": [jar, cup]})
+        wait_for(lambda: scale_probe(screen)["visibility"] == "small", 3, "the small scale for the cup")
+        probe = scale_probe(screen)
+        assert probe["autoOpened"] and probe["vessel"] == "cup", probe
+        assert probe["actions"] == [], probe  # not tared
+        time.sleep(11)
+        assert scale_probe(screen)["visibility"] == "small"  # past the small scale's 10 s
+
+        save_dial_settings(screen, backend, {"scale_vessels": [jar]})
+        time.sleep(3)
+        assert scale_probe(screen)["visibility"] == "small"
+        wait_for(lambda: scale_probe(screen)["visibility"] == "closed", 4, "the scale closed 5 s after")
+
+        save_dial_settings(screen, backend, {"scale_vessels": [jar, cup]})
+        wait_for(lambda: scale_probe(screen)["visibility"] == "small", 3, "the small scale for the cup again")
+        js(screen, f"{_SCALE}.closeScale(); 'ok'")
+        wait_for(lambda: scale_probe(screen)["visibility"] == "closed", 2, "the scale closed by hand")
+        time.sleep(1.5)
+        assert scale_probe(screen)["visibility"] == "closed"  # the cup is still on
+
+        save_dial_settings(screen, backend, {"scale_vessel_subtract": False, "scale_vessels": [jar]})
+        save_dial_settings(screen, backend, {"scale_vessels": [jar, cup]})
+        time.sleep(1.5)
+        assert scale_probe(screen)["visibility"] == "closed"  # off without scale_vessel_subtract
+    finally:
+        backend.post("/api/v1/settings/", {k: before[k] for k in ("scale_vessel_subtract", "scale_vessels")})
+        js(screen, f"{_SCALE}.closeScale(); 'ok'")
+        machine.idle()

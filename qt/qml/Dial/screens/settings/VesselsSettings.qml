@@ -1,5 +1,7 @@
 // The vessels of MyChanges, in the bubble: the weighing vessels the scale overlay recognises and can
-// subtract (scale_vessels, each { name, weight }), the heaviest first. A vessel opens its own entries:
+// subtract (scale_vessels, each { name, weight }), the heaviest first, under "use vessels"
+// (scale_vessel_subtract: the overlay takes off a vessel's weight, and opens for it on the heating screen,
+// only while it is on). A vessel opens its own entries:
 // its weight saved again from the scale's reading, renamed on the circle keyboard (over the whole screen),
 // or deleted. "add vessel" saves the scale's reading, shown live, then asks for a name; a reading under
 // 1 g is an empty scale and saves nothing. Back reopens MyChanges.
@@ -39,8 +41,11 @@ Item {
                 { key: "back", label: "Back" }
             ]
         }
+        const subtract = BackendSettings.value("scale_vessel_subtract", null)
+        const toggle = typeof subtract === "boolean"
+                       ? [{ key: "use", label: "use vessels: " + (subtract ? "ENABLED" : "DISABLED") }] : []
         const list = vessels.map((v, i) => ({ key: "vessel", index: i, label: v.name + ": " + grams(v.weight) }))
-        return list.concat([
+        return toggle.concat(list, [
             { key: "add", label: "add vessel: " + readingLabel },
             { key: "back", label: "Back" }
         ])
@@ -98,6 +103,11 @@ Item {
                 return
             }
             switch (item.key) {
+            case "use":
+                // Written by name, so scripts/check-backend-contract.mjs checks it.
+                BackendSettings.update({ scale_vessel_subtract: !BackendSettings.value("scale_vessel_subtract", false) })
+                    .catch(() => {})
+                break
             case "vessel":
                 screen.selected = item.index
                 screen.show("vessel")

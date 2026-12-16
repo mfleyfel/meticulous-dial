@@ -1,0 +1,83 @@
+name: MyChanges pre-release
+
+# Builds the arm64 .deb on every push to a MyChanges branch and publishes it
+# as a pre-release tagged with the commit (mychanges-<short sha>), attached as
+# meticulous-dial_arm64.deb with its .sha256. Not on main, whose merges publish
+# a tested pre-release instead (mychanges-release.yml), nor on the copies of
+# Meticulous' own branches, which a sync with them pushes to. Built in the same
+# bookworm image as continuous-integration.yml, with its QML smoke (every file
+# parses, every route opens); not its backend contract, which checks against
+# Meticulous' backend and so cannot know this fork's settings.
+#
+# A pre-release reaches nobody by itself: install-mychanges.sh installs the
+# latest release, and pre-releases only with --pre. A push that only changes
+# the install script or the README builds nothing (mychanges-release.yml
+# publishes the build before it). A tag that already has a release is left
+# alone, so a re-run never replaces a build that may have been tested.
+on:
+  push:
+    branches-ignore:
+      - main
+      - stable
+      - beta
+      - nightly
+      - alpha
+      - 'gates/**'
+    paths-ignore:
+      - install-mychanges.sh
+      - README.md
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mychanges-release-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the package version counts the commits
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build image (Debian bookworm, Qt 6.4.2, arm64 cross toolchain)
+        uses: docker/build-push-action@v6
+        with:
+          context: qt/docker
+          file: qt/docker/Dockerfile.bookworm
+          tags: qt-dial-bookworm
+          load: true
+          cache-from: type=gha,scope=qt-dial-bookworm
+          cache-to: type=gha,mode=max,scope=qt-dial-bookworm
+
+      - name: Build amd64 and arm64
+        run: bash qt/scripts/build.sh
+
+      - name: QML smoke (syntax of every file, every route opened)
+        run: bash qt/scripts/qml-smoke.sh
+
+      - name: Package (arm64 .deb)
+        run: bash qt/scripts/package-deb.sh
+
+      - name: Publish the pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="mychanges-${GITHUB_SHA::7}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "::notice title=Release kept::$tag already has a release"
+            exit 0
+          fi
+          deb=$(ls qt/build/meticulous-dial_*_arm64.deb)
+          cp "$deb" meticulous-dial_arm64.deb
+          sha256sum meticulous-dial_arm64.deb > meticulous-dial_arm64.deb.sha256
+          printf 'Dial %s, built from %s on %s.\n' \
+            "$(basename "$deb")" "$GITHUB_SHA" "$GITHUB_REF_NAME" > notes.md
+          gh release create "$tag" meticulous-dial_arm64.deb meticulous-dial_arm64.deb.sha256 \
+            --target "$GITHUB_SHA" --prerelease --title "$tag" --notes-file notes.md

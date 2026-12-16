@@ -9,6 +9,9 @@
 //   - names a MyChanges vessel it recognises over the weight, and with scale_vessel_subtract shows the
 //     weight less the vessel's (see detectedVessel). On the full screen a twist of the knob turns the
 //     subtraction on or off, once per twist (see twist()).
+//   - with scale_vessel_subtract, on the heating screen: opens the small scale by itself once a saved vessel
+//     has been on it for half a second, keeps it open while the vessel stays, and closes it 5 s after the
+//     vessel comes off (see autoOpened).
 //   - closes on a double tare, the context button, a press (small), click / double click / long press
 //     (full, after the press's release), a shot starting, 10 s (small) or 20 min (full) without a weight
 //     change over 2 g.
@@ -60,6 +63,8 @@ Item {
 
     function closeScale() {
         longEncoderPending = false
+        autoOpened = false
+        vesselGoneTimer.stop()
         // avoid setting the state to closed_hot if called from closed_*
         if (status === "open") {
             coolScaleTimer.restart()
@@ -69,6 +74,8 @@ Item {
     }
     function openScale(newSize) {
         longEncoderPending = false
+        autoOpened = false
+        vesselGoneTimer.stop()
         coolScaleTimer.stop()
         setScaleState("open", newSize)
     }
@@ -82,6 +89,9 @@ Item {
         if (newTwist) BackendSettings.update({ scale_vessel_subtract: !vesselSubtract }).catch(() => {})
     }
     function tare() {
+        // A tare takes the vessel's weight off the reading, so it is no longer recognised: the scale goes
+        // back to closing on its own.
+        handBackAutoScale()
         emittedActions = emittedActions.concat([["action", "tare"]])
         Backend.action("tare")
     }
@@ -120,7 +130,8 @@ Item {
     Timer {
         id: hideTimer
         interval: 10000
-        onTriggered: scale.closeScale()
+        // The scale opened for a vessel stays while the vessel does (vesselGoneTimer closes it).
+        onTriggered: if (!scale.autoOpened) scale.closeScale()
     }
     Timer {
         id: twistTimer
@@ -406,6 +417,59 @@ Item {
     readonly property string formatted: scaleConnected ? shownWeight.toFixed(twoDecimals ? 2 : 1) : ""
     readonly property string padded: formatted.length >= padLength ? formatted : "000000".slice(0, padLength - formatted.length) + formatted
 
+    // ---- the scale for a vessel (scale_vessel_subtract, on the heating screen only)
+    // The vessel recognised, as a string: detectedVessel is worked out again with each reading.
+    readonly property string vesselKey: detectedVessel === null ? "" : String(detectedVessel.name) + "@" + detectedVessel.weight
+    readonly property bool onHeating: Nav.screen === "heating"
+    // The small scale was opened for the vessel on it. Any other opening or closing, a tare, or leaving the
+    // heating screen ends that, and the scale behaves as usual again.
+    property bool autoOpened: false
+    // A vessel may open the scale: set once no vessel is on the scale, or on coming to the heating screen,
+    // so a scale closed by hand stays closed until the vessel has come off.
+    property bool autoArmed: true
+    onVesselKeyChanged: updateAutoScale()
+    onVesselSubtractChanged: updateAutoScale()
+    onOnHeatingChanged: {
+        if (onHeating) autoArmed = true
+        else handBackAutoScale()
+        updateAutoScale()
+    }
+    function updateAutoScale() {
+        if (vesselKey === "") autoArmed = true
+        if (autoOpened) {
+            if (vesselKey === "") vesselGoneTimer.restart()
+            else vesselGoneTimer.stop()
+            return
+        }
+        if (canAutoOpen()) vesselSettleTimer.restart()
+        else vesselSettleTimer.stop()
+    }
+    function canAutoOpen() {
+        return vesselSubtract && onHeating && autoArmed && vesselKey !== "" && status !== "open" && !Stats.extracting
+    }
+    function handBackAutoScale() {
+        if (!autoOpened) return
+        autoOpened = false
+        vesselGoneTimer.stop()
+        hideTimer.restart()
+    }
+    // Half a second on the scale, so setting the vessel down does not open it on the way.
+    Timer {
+        id: vesselSettleTimer
+        interval: 500
+        onTriggered: {
+            if (!scale.canAutoOpen()) return
+            scale.openScale("small")
+            scale.autoOpened = true
+            scale.autoArmed = false
+        }
+    }
+    Timer {
+        id: vesselGoneTimer
+        interval: 5000
+        onTriggered: if (scale.autoOpened && scale.vesselKey === "") scale.closeScale()
+    }
+
     Item {
         id: motion
         property real pullY: 0
@@ -506,7 +570,7 @@ Item {
             settled: !cardAnimation.running && !pullAnimation.running && !springAnimation.running,
             scale: scaleS, tyFrac: tyFrac, geomE: geomE, pullY: motion.pullY, actions: emittedActions,
             currentAnimation: currentAnimation, text: padded + "g", subtractingVessel: subtractingVessel,
-            vessel: detectedVessel === null ? "" : String(detectedVessel.name)
+            vessel: detectedVessel === null ? "" : String(detectedVessel.name), autoOpened: autoOpened
         }
     }
 }

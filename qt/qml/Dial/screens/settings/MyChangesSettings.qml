@@ -1,9 +1,9 @@
 // MyChanges of the Experimental menu, in the bubble: this build's own changes, each listed only on a backend
-// that has its setting. The scale to 0.01 g (scale_two_decimals), a double tare opening the full-screen
-// scale (scale_double_tap_full), the overlay subtracting the vessel it recognises (scale_vessel_subtract),
-// the vessels themselves (scale_vessels, their own menu: VesselsSettings.qml), and the profile's variables on the
-// heating screen and after a shot (profile_adjust), and the last shot's ghost on the gauge and the graph
-// (shot_ghost). Back reopens Experimental.
+// that has its setting, with what it does scrolling under the bar. The scale to 0.01 g (scale_two_decimals),
+// a double tare opening the full-screen scale (scale_double_tap_full), the vessels (scale_vessels, their own
+// menu with its own switch: VesselsSettings.qml), and the profile features (profile_adjust): the profile's
+// variables on the heating screen and after a shot, and the last shot's ghost on the gauge and the graph.
+// Back reopens Experimental.
 import QtQuick
 import Dial
 
@@ -15,12 +15,14 @@ Item {
     readonly property var settings: BackendSettings.data
 
     readonly property var initialOptions: [
-        { key: "scale_two_decimals", label: "scale 0.01 g" },
-        { key: "scale_double_tap_full", label: "double tap: full scale" },
-        { key: "scale_vessel_subtract", label: "subtract vessel" },
-        { key: "scale_vessels", label: "vessels" },
-        { key: "profile_adjust", label: "adjust profile values" },
-        { key: "shot_ghost", label: "ghost of last shot" },
+        { key: "scale_two_decimals", label: "scale 0.01 g",
+          description: "Weight to two decimals" },
+        { key: "scale_double_tap_full", label: "double tare",
+          description: "Double tare to open the full scale" },
+        { key: "scale_vessels", label: "vessels",
+          description: "Auto-tare known vessels, automatically display scale when placing saved vessel on scale while heating" },
+        { key: "profile_adjust", label: "Profile Features",
+          description: "Change and save profile variables when heating and after pulling a shot, also adds a ghost arm to show previous shot's pressure while pulling" },
         { key: "back", label: "Back" }
     ]
 
@@ -39,7 +41,8 @@ Item {
 
     // A setting needs a backend that knows it (an update or rollback can briefly pair the Dial with the
     // previous one).
-    readonly property var options: initialOptions.filter(known).map(item => ({ key: item.key, label: label(item) }))
+    readonly property var options: initialOptions.filter(known).map(item => ({ key: item.key, label: label(item),
+                                                                               description: item.description || "" }))
 
     GestureHandler {
         enabled: Nav.bubbleInterceptsGesture
@@ -57,14 +60,8 @@ Item {
             case "scale_double_tap_full":
                 if (s) BackendSettings.update({ scale_double_tap_full: !s.scale_double_tap_full }).catch(() => {})
                 break
-            case "scale_vessel_subtract":
-                if (s) BackendSettings.update({ scale_vessel_subtract: !s.scale_vessel_subtract }).catch(() => {})
-                break
             case "profile_adjust":
                 if (s) BackendSettings.update({ profile_adjust: !s.profile_adjust }).catch(() => {})
-                break
-            case "shot_ghost":
-                if (s) BackendSettings.update({ shot_ghost: !s.shot_ghost }).catch(() => {})
                 break
             case "scale_vessels":
                 Nav.openBubble("vesselsSettings")

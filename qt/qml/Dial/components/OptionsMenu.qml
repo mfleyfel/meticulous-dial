@@ -6,7 +6,10 @@
 // Sizes are those of the menu in the 420 px bubble; `width` follows the parent (480 on a full screen).
 // The screen handles the gestures and moves activeIndex (or calls next() / previous()).
 //
-// options: [{ key, label, hasSeparator, longpress, caseSensitive, annotation, color, activeColor }]
+// options: [{ key, label, hasSeparator, longpress, caseSensitive, annotation, color, activeColor, description }]
+// An option's description shows on one 13 px line under the bar while it is focused, the options below
+// moving down to make room. One too long for the line scrolls through like a ticker at 120 px/s, after
+// half a second at its start.
 // holdAnimation "running" plays the long-press: the bar's yellow slides away while the option turns white,
 // then holdFinished() (QuickSettings' handleAnimationEnd).
 import QtQuick
@@ -33,6 +36,9 @@ Item {
     readonly property var activeOption: count ? options[Math.min(Math.max(activeIndex, 0), count - 1)] : null
     // What the end-to-end tests read as the focused entry (TestServer "focused").
     readonly property string dialFocusedLabel: activeOption ? (activeOption.label || "") : ""
+    readonly property string activeDescription: activeOption && activeOption.description ? String(activeOption.description) : ""
+    // The room the description takes under the focused option.
+    readonly property int descriptionSpace: activeDescription.length ? 22 : 0
 
     width: parent ? parent.width : 420
     height: 480
@@ -44,8 +50,10 @@ Item {
     readonly property int headerOffset: headerText.length ? Theme.itemHeight + Theme.itemMargin : 0
     function offsetOf(index) {
         let y = 0
-        for (let k = 0; k < index && k < count; k++)
+        for (let k = 0; k < index && k < count; k++) {
             y += Theme.itemHeight + Theme.itemMargin + (options[k].hasSeparator ? Theme.extraMarginAfterBorder : 0)
+            if (k === activeIndex) y += descriptionSpace
+        }
         return y
     }
     // calculateOptionPosition: VIEWPORT_HEIGHT / 2 - offset - ITEM_HEIGHT / 2 + 2
@@ -90,6 +98,11 @@ Item {
         width: rowWidth
         height: Theme.itemHeight
         y: menu.offsetOf(index) + menu.headerOffset
+        // The options below the focused one move with the list as a description opens or closes.
+        Behavior on y {
+            enabled: menu.animated
+            NumberAnimation { duration: 150; easing.type: Easing.Bezier; easing.bezierCurve: Motion.MATERIAL }
+        }
 
         Item {
             id: labelBox
@@ -227,6 +240,69 @@ Item {
                 font.family: Theme.fontMono
                 font.pixelSize: 20
                 font.letterSpacing: 2.2
+            }
+        }
+    }
+
+    // ---- the focused option's description, under the bar
+    Item {
+        id: description
+        x: menu.barX + 16
+        y: 217.5 + Theme.itemHeight + 3
+        width: menu.barWidth - 32
+        height: 16
+        clip: true
+        visible: menu.activeDescription.length > 0
+        readonly property int gap: 60
+        readonly property real textWidth: descriptionMetrics.advanceWidth
+        readonly property bool scrolls: textWidth > width
+        property real scrollX: 0
+        function restartTicker() {
+            scrollX = 0
+            if (tickerAnimation.running) tickerAnimation.restart()
+        }
+        TextMetrics {
+            id: descriptionMetrics
+            font.family: Theme.fontRegular
+            font.pixelSize: 13
+            text: menu.activeDescription
+        }
+        Row {
+            id: ticker
+            spacing: description.gap
+            x: description.scrolls ? description.scrollX : (description.width - description.textWidth) / 2
+            Repeater {
+                // A second copy follows the first, so the loop comes round without a jump.
+                model: description.scrolls ? 2 : 1
+                Text {
+                    height: description.height
+                    verticalAlignment: Text.AlignVCenter
+                    text: menu.activeDescription
+                    color: Theme.gray7
+                    font.family: Theme.fontRegular
+                    font.pixelSize: 13
+                }
+            }
+        }
+        SequentialAnimation {
+            id: tickerAnimation
+            loops: Animation.Infinite
+            running: description.visible && description.scrolls
+            onRunningChanged: if (!running) description.scrollX = 0
+            PauseAnimation { duration: 500 }
+            NumberAnimation {
+                target: description
+                property: "scrollX"
+                from: 0
+                to: -(description.textWidth + description.gap)
+                duration: (description.textWidth + description.gap) / 120 * 1000
+            }
+        }
+        Connections {
+            target: menu
+            // Once the new description is measured: a ticker starts again from its start.
+            function onActiveDescriptionChanged() {
+                Qt.callLater(description.restartTicker)
             }
         }
     }

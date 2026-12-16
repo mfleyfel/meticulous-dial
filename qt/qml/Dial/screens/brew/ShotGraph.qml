@@ -33,9 +33,9 @@ Item {
 
     property bool loading: false
     property var shot: undefined
-    // MyChanges' shot_ghost: the profile's shot before this one, drawn faintly under it on the same time
+    // MyChanges' Profile Features (profile_adjust): the profile's shot before this one, drawn faintly under it on the same time
     // scale (cut at this shot's end), or undefined.
-    readonly property bool ghostOn: BackendSettings.value("shot_ghost", false) === true
+    readonly property bool ghostOn: BackendSettings.value("profile_adjust", false) === true
     property var ghostShot: undefined
     readonly property var ghostSamples: ghostShot && Array.isArray(ghostShot.data) ? ghostShot.data : []
     readonly property bool dialProbe_ghostCurves: ghostSamples.length > 1 && count > 1
@@ -183,7 +183,7 @@ Item {
                 }
             }
 
-            // shot_ghost: the shot before, each curve faint and thinner, under this shot's curves.
+            // The ghost: the shot before, each curve faint and thinner, under this shot's curves.
             Item {
                 anchors.fill: parent
                 clip: true

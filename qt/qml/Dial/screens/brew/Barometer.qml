@@ -6,7 +6,7 @@
 // behind it while the knob turns, and "Target x.x bar" under the value. It goes home once the machine is
 // idle; a double click finishes the shot during a profile stage (the only screen allowed to), else aborts.
 //
-// MyChanges' shot_ghost: the last shot of the running profile, from the history, rides along. A faint
+// MyChanges' Profile Features (profile_adjust): the last shot of the running profile, from the history, rides along. A faint
 // needle shows its pressure at the same point of the profile, and the line under the value says how far
 // the cup's weight is ahead of or behind it; past its end the line gives its weight and time instead. Not
 // for manual brews, which have nothing to compare with.
@@ -54,8 +54,8 @@ Item {
     readonly property string dialProbe_ghostLine: ghostLine
     readonly property real dialProbe_ghostDeg: ghostDeg
 
-    // ---- shot_ghost
-    readonly property bool ghostOn: BackendSettings.value("shot_ghost", false) === true
+    // ---- the ghost (profile_adjust)
+    readonly property bool ghostOn: BackendSettings.value("profile_adjust", false) === true
     // The samples of the profile's last shot, or [] while there is none.
     property var ghostSamples: []
     property string ghostProfileId: ""
@@ -260,7 +260,7 @@ Item {
         font.pixelSize: 14
         font.letterSpacing: 1.125
     }
-    // shot_ghost: the weight against the last shot, where a manual brew has its target.
+    // The ghost: the weight against the last shot, where a manual brew has its target.
     Text {
         visible: barometer.ghostShown
         x: barometer.contentX
@@ -381,7 +381,7 @@ Item {
         }
     }
 
-    // shot_ghost: the last shot's needle, under the real one, thinner and faint.
+    // The ghost: the last shot's needle, under the real one, thinner and faint.
     Rectangle {
         visible: barometer.ghostShown && barometer.ghostNow !== null
         x: Geo.ARC_RADIUS
