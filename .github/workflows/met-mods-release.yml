@@ -1,0 +1,62 @@
+name: Met Mods release
+
+# Publishes the tested build when a Met Mods branch is merged into main: the
+# pre-release built from the merged commit (met-mods-prerelease.yml) becomes
+# the latest release with its files unchanged, so the release is byte for byte
+# the build that was tested. Nothing is built here.
+#
+# The merged commit is the merge's second parent, or the pushed commit itself
+# after a fast-forward. Squash and rebase merges make new commits that no
+# pre-release was built from: the job fails and releases nothing. So does a
+# merge whose pre-release is still building; re-run the job once it is built.
+# A commit that only changes install-met-mods.ps1 or the README builds no
+# pre-release, so the build before it is the one published.
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: met-mods-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Publish the merged commit's pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          # Files whose changes build no pre-release.
+          UNBUILT: "install-met-mods.ps1 README.md"
+        run: |
+          parents=$(gh api "repos/$GH_REPO/commits/$GITHUB_SHA" --jq '.parents[].sha')
+          merged=$(echo "$parents" | sed -n 2p)
+          [ -n "$merged" ] || merged=$GITHUB_SHA
+          tags=$(gh release list --limit 200 --json tagName --jq '.[].tagName')
+          # From the merged commit back, past commits that only change unbuilt files, to its build.
+          for sha in $(gh api "repos/$GH_REPO/commits?sha=$merged&per_page=30" --jq '.[].sha'); do
+            tag="met-mods-${sha::7}"
+            if echo "$tags" | grep -qx "$tag"; then
+              gh release edit "$tag" --prerelease=false --latest
+              echo "::notice title=Released::$tag, built from $sha"
+              exit 0
+            fi
+            for file in $(gh api "repos/$GH_REPO/commits/$sha" --jq '.files[].filename'); do
+              case " $UNBUILT " in
+                *" $file "*) ;;
+                *)
+                  echo "::error title=Nothing released::$sha has no pre-release. Re-run this job once its build is done. A squash or rebase merge has none."
+                  exit 1
+                  ;;
+              esac
+            done
+          done
+          echo "::error title=Nothing released::no pre-release in the 30 commits up to $merged"
+          exit 1

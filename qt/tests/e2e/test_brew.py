@@ -117,7 +117,8 @@ def restore_last_profile(screen):
     """The backend's own last profile again: manual_brew plants a manual one, and Brew complete treats a
     shot as manual (and keeps its graph at idle) while that is the last profile."""
     js(screen, "Profiles.refetchLast(); 'ok'")
-    wait_for(lambda: js(screen, "(Profiles.lastProfile && Profiles.lastProfile.profile && Profiles.lastProfile.profile.id === 'manual') ? 'planted' : 'real'") == "real",
+    planted = "['manual', 'e2e-adjust'].indexOf(Profiles.lastProfile.profile.id) >= 0"
+    wait_for(lambda: js(screen, f"(Profiles.lastProfile && Profiles.lastProfile.profile && {planted}) ? 'planted' : 'real'") == "real",
              10, "the backend's last profile")
 
 
@@ -274,6 +275,171 @@ def test_a_double_push_while_heating_aborts(screen, machine):
     screen.wait_for_route("profileHome")
 
 
+# ---- Met Mods: profile_adjust, while heating
+
+ADJUST_PROFILE = {
+    "id": "e2e-adjust", "name": "Adjust", "temperature": 92, "final_weight": 38, "stages": [],
+    "variables": [
+        {"key": "pressure_cap", "name": "Pressure cap", "type": "pressure", "value": 9},
+        {"key": "extraction_flow", "name": "Extraction flow", "type": "flow", "value": 2},
+    ],
+}
+
+ADJUST_ROWS = ["Auto brew", "Push to brew", "Temperature 92.0 °C", "Output 38.0 g", "Pressure cap 9.0 bar",
+               "Extraction flow 2.0 ml/s", "Saved"]
+
+
+@pytest.fixture
+def adjusting(screen, machine, backend):
+    """The heating screen with profile_adjust on and a loaded profile with two variables (planted once the
+    status change refetched the last profile), the focus on AUTO BREW."""
+    _, before = backend.get("/api/v1/settings/")
+    if "profile_adjust" not in before:
+        pytest.skip("this backend has no profile_adjust setting")
+    backend.post("/api/v1/settings/", {"profile_adjust": True})
+    try:
+        wait_for(lambda: js(screen, "String(BackendSettings.value('profile_adjust', false))") == "true", 5,
+                 "the Dial to read profile_adjust")
+        machine.status(name="heating", sensors={"t": 70})
+        screen.wait_for_route("heating")
+        time.sleep(1.0)
+        js(screen, f"Profiles.lastProfile = {{ load_time: 0, profile: {json.dumps(ADJUST_PROFILE)} }}")
+        wait_for(lambda: screen.probe("adjustRows") == ADJUST_ROWS, 3, "the profile's rows")
+        screen.controls.left(2)
+        screen.wait_for_focus("Auto brew")
+        yield machine
+    finally:
+        backend.post("/api/v1/settings/", {"profile_adjust": before["profile_adjust"]})
+
+
+def test_profile_adjust_lists_the_values_and_holding_push_to_brew_brews_now(screen, adjusting):
+    """Protects: Met Mods profile_adjust: the profile's temperature, output and variables listed under AUTO
+    BREW and PUSH TO BREW, no BREW NOW, so turning to the end never starts the shot; holding the knob on PUSH
+    TO BREW fills the row for 1 s and does what BREW NOW did (continue while heating), letting go before the
+    end winds it back, and the hold does nothing elsewhere. The list expands across the screen past PUSH TO
+    BREW and goes back beside the bubbles on it."""
+    assert not screen.probe("expanded")
+    screen.controls.right(8)
+    screen.wait_for_focus("Saved")
+    assert screen.probe("expanded")
+    time.sleep(2.5)
+    assert sent(screen) == []
+    screen.controls.hold(1.4)
+    assert sent(screen) == []
+    screen.controls.left(5)
+    screen.wait_for_focus("Push to brew")
+    assert not screen.probe("expanded")
+    screen.wait_for_text("Hold to brew now")
+    screen.controls.hold(0.5)
+    wait_for(lambda: screen.probe("holdProgress") == 0, 2, "the fill wound back")
+    assert sent(screen) == []
+    screen.controls.hold(1.4)
+    wait_for(lambda: sent(screen) == ["continue"], 2, "continue from the hold")
+
+
+def test_profile_adjust_starts_the_shot_with_the_changed_values(screen, adjusting):
+    """Protects: a value changed in place (a push to edit, the knob to step, a push to set), marked unsaved,
+    nothing sent while it changes; the hold then aborts the running profile and loads it with the new
+    value (the load itself waits for idle and is dropped here, as it would start an emulated shot)."""
+    screen.controls.right(4)
+    screen.wait_for_focus("Pressure cap")
+    screen.controls.push()
+    wait_for(lambda: screen.probe("editing"), 2, "editing")
+    screen.controls.right(5)
+    wait_for(lambda: "Pressure cap 9.5 bar" in screen.probe("adjustRows"), 2, "9.5 bar")
+    screen.controls.push()
+    wait_for(lambda: not screen.probe("editing"), 2, "editing set")
+    assert screen.probe("adjustRows")[-1] == "Save"
+    assert sent(screen) == []
+    screen.controls.left(3)
+    screen.wait_for_focus("Push to brew")
+    screen.controls.hold(1.4)
+    wait_for(lambda: sent(screen) == ["abort"], 2, "the abort")
+    assert screen.probe("restarting")
+    pending = screen.probe("pendingProfile")
+    assert pending["temperature"] == 92
+    assert [v["value"] for v in pending["variables"]] == [9.5, 2]
+    screen.probe("dropRestart")
+
+
+def test_profile_adjust_applies_a_new_temperature_once_the_knob_rests(screen, adjusting):
+    """Protects: a new temperature goes to the machine without waiting for the shot: the abort and reload
+    once the knob has rested on it for 1.2 s."""
+    screen.controls.right(2)
+    screen.wait_for_focus("Temperature")
+    screen.controls.push()
+    screen.controls.right(2)
+    wait_for(lambda: "Temperature 93.0 °C" in screen.probe("adjustRows"), 2, "93 °C")
+    time.sleep(0.6)
+    assert sent(screen) == []
+    wait_for(lambda: sent(screen) == ["abort"], 2, "the abort")
+    assert screen.probe("pendingProfile")["temperature"] == 93
+    screen.probe("dropRestart")
+
+
+# ---- Met Mods: profile_adjust, after a shot
+
+
+def test_profile_adjust_lays_the_values_over_the_graph(screen, machine, backend):
+    """Protects: Met Mods profile_adjust: holding the knob on the shot's graph opens the profile's values
+    under the shot's weight and time (the full scale's hold: let go early and it drops away), changed in
+    place (a push to edit, the knob to step, a push to set) and marked yellow, SAVE never reading SAVED;
+    another hold goes back to the graph and drops the change. The profile is ADJUST_PROFILE, planted as the home's and the last loaded one, and the graph shows
+    a recorded shot."""
+    _, before = backend.get("/api/v1/settings/")
+    if "profile_adjust" not in before:
+        pytest.skip("this backend has no profile_adjust setting")
+    backend.post("/api/v1/settings/", {"profile_adjust": True})
+    local = js(screen, "JSON.stringify(Profiles.localProfile)")
+    try:
+        wait_for(lambda: js(screen, "String(BackendSettings.value('profile_adjust', false))") == "true", 5,
+                 "the Dial to read profile_adjust")
+        machine.status(name="remove cup", extracting=True, sensors={"w": 48, "t": 90})
+        screen.wait_for_route("brewComplete")
+        machine.status(name="purge", extracting=False, sensors={"w": 48, "t": 90})
+        # Planted once the status change refetched the last profile.
+        time.sleep(1.0)
+        js(screen, f"Profiles.lastProfile = {{ load_time: 0, profile: {json.dumps(ADJUST_PROFILE)} }}; "
+                   f"Profiles.localProfile = {json.dumps(ADJUST_PROFILE)}; 'ok'")
+        time.sleep(0.5)
+        wait_for(lambda: js(screen, f"{_FIND_GRAPH} ? !{_FIND_GRAPH}.loading : false") == "true", 15,
+                 "the graph's own query")
+        shot = a_recorded_shot()
+        js(screen, f"({_FIND_GRAPH}.shot = JSON.parse({json.dumps(json.dumps(shot))}), 'set')")
+        wait_for(lambda: screen.probe("graphShown"), 5, "the graph with the shot")
+
+        # Let go before the pull ends: nothing opens, and the let-go is not a push.
+        screen.controls.hold(0.6)
+        assert not screen.probe("adjustOpen") and not screen.probe("holding")
+        assert screen.route() == "brewComplete"
+
+        screen.controls.hold(1.3)
+        wait_for(lambda: screen.probe("adjustOpen"), 2, "the values open")
+        assert screen.probe("adjustRows") == ["Back"] + ADJUST_ROWS[2:-1] + ["Save"]
+        screen.wait_for_focus("Temperature")
+        screen.wait_for_text("48.0 g in 30.1 s")
+
+        screen.controls.right()
+        screen.wait_for_focus("Output")
+        screen.controls.push()
+        wait_for(lambda: screen.probe("adjustEditing"), 2, "editing")
+        screen.controls.right(2)
+        wait_for(lambda: "Output 39.0 g" in screen.probe("adjustRows"), 2, "39 g")
+        screen.controls.push()
+        wait_for(lambda: not screen.probe("adjustEditing"), 2, "editing set")
+        assert screen.probe("adjustRows")[-1] == "Save"
+        assert sent(screen) == []
+
+        screen.controls.hold(1.3)
+        wait_for(lambda: not screen.probe("adjustOpen"), 2, "back to the graph")
+        assert screen.route() == "brewComplete"
+        # Closed without saving: the change made here is gone.
+        assert "Output 38.0 g" in screen.probe("adjustRows")
+    finally:
+        js(screen, f"Profiles.localProfile = {local}; 'ok'")
+        backend.post("/api/v1/settings/", {"profile_adjust": before["profile_adjust"]})
+
+
 # ---- barometer
 
 
@@ -297,6 +463,64 @@ def test_the_barometer_reads_the_running_shot(screen, machine):
     wait_for(lambda: screen.probe("needleDeg") == 420, 2, "the needle clamped at 21")
     machine.status(name="retracting", extracting=True)
     screen.wait_for_text("Retracting")
+
+
+# Finds the Barometer on the route shown (TestServer's eval scope: `router`).
+_FIND_BAROMETER = ("(function(){ function find(it) { if (!it) return null;"
+                   " if (it.hasOwnProperty('ghostSamples') && it.hasOwnProperty('needleDeg')) return it;"
+                   " const k = it.children; for (let i = 0; i < k.length; i++) { const f = find(k[i]); if (f) return f }"
+                   " return null } return find(router.current) })()")
+
+
+def test_the_ghost_rides_along_on_the_barometer(screen, machine, backend):
+    """Protects: Met Mods Profile Features (profile_adjust): the last shot of the profile on the gauge, a faint needle at its
+    pressure at the same profile time and the cup's weight against its weight then; past its end, its
+    weight and time. The last shot is a recorded one, planted once the gauge's own history query is done."""
+    _, before = backend.get("/api/v1/settings/")
+    if "profile_adjust" not in before:
+        pytest.skip("this backend has no profile_adjust setting")
+    backend.post("/api/v1/settings/", {"profile_adjust": True})
+    try:
+        wait_for(lambda: js(screen, "String(BackendSettings.value('profile_adjust', false))") == "true", 5,
+                 "the Dial to read profile_adjust")
+        machine.status(name="Infusion", extracting=True, profile_time=0,
+                       sensors={"p": 0, "f": 0, "w": 0, "g": 0, "t": 90})
+        screen.wait_for_route("barometer")
+        time.sleep(1.5)
+        # Every 250 ms from 53 ms: 0.2 bar and 0.4 g more each, the pressure up to 9 bar; 120 samples.
+        shot = a_recorded_shot()
+        js(screen, f"{_FIND_BAROMETER}.ghostSamples = {json.dumps(shot['data'])}; 'ok'")
+        wait_for(lambda: screen.probe("ghostShown"), 2, "the ghost")
+
+        # Sample 40: 8.0 bar and 16.0 g.
+        machine.stats(name="Infusion", extracting=True, profile_time=53 + 40 * 250,
+                      sensors={"p": 8.5, "f": 2, "w": 17.4, "g": 1, "t": 90})
+        wait_for(lambda: screen.probe("ghostLine") == "+1.4 g vs last shot", 2, "the weight against the ghost")
+        assert screen.probe("ghostDeg") == round(120 + 8.0 / 21 * 300)
+        screen.wait_for_text("+1.4 g vs last shot")
+        machine.stats(name="Infusion", extracting=True, profile_time=53 + 40 * 250,
+                      sensors={"p": 8.5, "f": 2, "w": 15.0, "g": 1, "t": 90})
+        wait_for(lambda: screen.probe("ghostLine") == "-1.0 g vs last shot", 2, "behind the ghost")
+
+        # Past its end (sample 120: 48.0 g at 30.053 s).
+        machine.stats(name="Infusion", extracting=True, profile_time=40000,
+                      sensors={"p": 9, "f": 2, "w": 50, "g": 1, "t": 90})
+        wait_for(lambda: screen.probe("ghostLine") == "Last shot: 48.0 g in 30.1 s", 2, "the ghost's end")
+    finally:
+        backend.post("/api/v1/settings/", {"profile_adjust": before["profile_adjust"]})
+
+
+def test_the_shot_graph_draws_the_shot_before_under_this_one(screen):
+    """Protects: Met Mods Profile Features (profile_adjust) on the graph: the shot before, faint, under the shot shown."""
+    shot = a_recorded_shot()
+    show_shot_on_the_graph(screen, shot)
+    assert not screen.probe("ghostCurves")
+    ghost = a_recorded_shot(n=100, weight=lambda i: round(i * 0.5, 1))
+    answer = screen.c.call({"cmd": "eval", "js": f"({_FIND_GRAPH}.ghostShot = JSON.parse({json.dumps(json.dumps(ghost))}), 'set')"})
+    assert answer["value"] == "set", answer
+    wait_for(lambda: screen.probe("ghostCurves"), 2, "the ghost's curves")
+    screen.controls.push()
+    screen.wait_for_route("profileHome")
 
 
 def test_a_double_push_on_the_barometer_finishes_a_stage_and_aborts_the_retract(screen, machine):
@@ -720,3 +944,70 @@ def test_aborting_the_retract_raises_the_piston_and_returns_home(screen, backend
     last_barometer = len(seen) - 1 - seen[::-1].index("barometer")
     assert seen[last_barometer:][:2] == ["barometer", "manual-purge"], seen
     screen.wait_for_route("profileHome", timeout_s=60)
+
+
+# ---- scale_vessel_subtract: the small scale for a vessel on the heating screen
+
+# The scale overlay, mounted once over everything (TestServer's eval scope: `root`).
+_SCALE = ("(function(){ for (let i = 0; i < root.children.length; i++) { const c = root.children[i];"
+          " if (c.item && typeof c.item.scaleProbe === 'function') return c.item } return null })()")
+
+
+def scale_probe(screen):
+    return json.loads(js(screen, f"JSON.stringify({_SCALE}.scaleProbe())"))
+
+
+def save_dial_settings(screen, backend, change):
+    backend.post("/api/v1/settings/", change)
+    for key, value in change.items():
+        wait_for(lambda: json.loads(js(screen, f"JSON.stringify(BackendSettings.value('{key}', null))")) == value,
+                 5, f"the Dial to read {key}")
+
+
+def test_a_vessel_opens_the_small_scale_while_heating(screen, machine, backend):
+    """Protects: with scale_vessel_subtract, a saved vessel on the scale opening the small scale on the
+    heating screen (no tare), keeping it open past the usual 10 s, and closing it 5 s after the vessel comes
+    off; closed by hand, it stays closed until the vessel has been off. The emulated scale reads about 0 g
+    and replaces any reading set here, so a vessel saved at the reading is put on, one 60 g over it is
+    taken off."""
+    _, before = backend.get("/api/v1/settings/")
+    if "scale_vessels" not in before:
+        pytest.skip("this backend has no scale_vessels setting")
+    reading = float(js(screen, "String(Stats.sensors.w || 0)"))
+    cup = {"name": "cup", "weight": max(round(reading, 2) + 0.2, 0.2)}
+    jar = {"name": "jar", "weight": round(reading, 2) + 60}
+    try:
+        save_dial_settings(screen, backend, {"scale_vessels": [jar], "scale_vessel_subtract": True})
+        js(screen, f"(function(){{ const s = {_SCALE}; s.closeScale(); s.setScaleState('closed_cold', '');"
+                   " s.emittedActions = [] })(); 'ok'")
+        machine.status(name="heating", sensors={"t": 70})
+        screen.wait_for_route("heating")
+
+        save_dial_settings(screen, backend, {"scale_vessels": [jar, cup]})
+        wait_for(lambda: scale_probe(screen)["visibility"] == "small", 3, "the small scale for the cup")
+        probe = scale_probe(screen)
+        assert probe["autoOpened"] and probe["vessel"] == "cup", probe
+        assert probe["actions"] == [], probe  # not tared
+        time.sleep(11)
+        assert scale_probe(screen)["visibility"] == "small"  # past the small scale's 10 s
+
+        save_dial_settings(screen, backend, {"scale_vessels": [jar]})
+        time.sleep(3)
+        assert scale_probe(screen)["visibility"] == "small"
+        wait_for(lambda: scale_probe(screen)["visibility"] == "closed", 4, "the scale closed 5 s after")
+
+        save_dial_settings(screen, backend, {"scale_vessels": [jar, cup]})
+        wait_for(lambda: scale_probe(screen)["visibility"] == "small", 3, "the small scale for the cup again")
+        js(screen, f"{_SCALE}.closeScale(); 'ok'")
+        wait_for(lambda: scale_probe(screen)["visibility"] == "closed", 2, "the scale closed by hand")
+        time.sleep(1.5)
+        assert scale_probe(screen)["visibility"] == "closed"  # the cup is still on
+
+        save_dial_settings(screen, backend, {"scale_vessel_subtract": False, "scale_vessels": [jar]})
+        save_dial_settings(screen, backend, {"scale_vessels": [jar, cup]})
+        time.sleep(1.5)
+        assert scale_probe(screen)["visibility"] == "closed"  # off without scale_vessel_subtract
+    finally:
+        backend.post("/api/v1/settings/", {k: before[k] for k in ("scale_vessel_subtract", "scale_vessels")})
+        js(screen, f"{_SCALE}.closeScale(); 'ok'")
+        machine.idle()

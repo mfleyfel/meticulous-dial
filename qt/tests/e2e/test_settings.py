@@ -14,7 +14,8 @@ import pytest
 # The settings these tests may change; `restore` puts them back.
 TOUCHED = ["enable_sounds", "auto_start_shot", "auto_purge_after_shot", "partial_retraction", "tare_behavior",
            "reverse_scrolling", "ssh_enabled", "update_channel", "idle_screen", "clock_format_24_hour",
-           "timezone_sync", "time_zone"]
+           "timezone_sync", "time_zone", "scale_two_decimals", "scale_double_tap_full", "scale_vessel_subtract",
+           "scale_vessels", "profile_adjust"]
 
 PISTON_AREA_MM2 = math.pi * 26.5 * 26.5
 
@@ -307,14 +308,161 @@ def test_pre_post_heat_opens_its_screen(screen):
 
 # ---- Experimental
 
-def test_experimental_opens_the_manual_setup(screen):
+def open_experimental(screen):
     open_quick_settings(screen)
     screen.select("Experimental")
     screen.wait_for_bubble("experimentalSettings")
-    assert walk(screen) == ["Manual mode", "Back"]
+
+
+def test_experimental_opens_the_manual_setup(screen):
+    """Protects: the Experimental menu's entries in order, and Manual mode opening the manual setup."""
+    open_experimental(screen)
+    assert walk(screen) == ["Manual mode", "Met Mods", "Back"]
     screen.select("Manual mode")
     screen.wait_for_bubble_closed()
     screen.wait_for_route("manualSetup", timeout_s=5)
+
+
+# ---- Met Mods (a submenu of Experimental)
+
+MY_TOGGLES = [("scale_two_decimals", "scale 0.01 g"), ("scale_double_tap_full", "double tare"),
+              ("profile_adjust", "Profile Features")]
+# Each entry's setting, label and the description under the bar while it is focused.
+MY_DESCRIPTIONS = [
+    ("scale_two_decimals", "scale 0.01 g", "Display weight to two decimals"),
+    ("scale_double_tap_full", "double tare", "Double tare to open the full scale"),
+    ("scale_vessels", "vessels",
+     "Auto-tare known vessels. When heating automatically display scale when placing saved vessel"),
+    ("profile_adjust", "Profile Features",
+     "Modify profile variables while heating and after pulling. Adds an arm to show previous shot's pressure "
+     "while pulling"),
+]
+
+
+def open_my_changes(screen):
+    open_experimental(screen)
+    screen.select("Met Mods")
+    screen.wait_for_bubble("myChangesSettings")
+
+
+def test_my_changes_lists_its_entries_and_goes_back_to_experimental(screen, backend):
+    """Protects: Met Mods' entries in order with their values, each only on a backend with its setting,
+    and Back reopening Experimental."""
+    s = settings(backend)
+    open_my_changes(screen)
+
+    def toggle(key, label):
+        return [f"{label}: {'ENABLED' if s[key] else 'DISABLED'}"] if key in s else []
+
+    vessels = [f"vessels: {len(s['scale_vessels'])}"] if "scale_vessels" in s else []
+    assert walk(screen) == [*toggle("scale_two_decimals", "scale 0.01 g"), *toggle("scale_double_tap_full", "double tare"),
+                            *vessels, *toggle("profile_adjust", "Profile Features"), "Back"]
+    screen.select("Back")
+    screen.wait_for_bubble("experimentalSettings")
+
+
+def test_my_changes_describes_the_focused_entry_under_the_bar(screen, backend):
+    """Protects: the line under the bar saying what the focused Met Mods entry does, changing as the knob
+    turns; Back has none."""
+    s = settings(backend)
+    open_my_changes(screen)
+    all_descriptions = [d for _, _, d in MY_DESCRIPTIONS]
+
+    def shown():
+        texts = screen.texts()
+        return [d for d in all_descriptions if d in texts]
+
+    def wait_for_shown(expected, what):
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline and shown() != expected:
+            time.sleep(0.05)
+        assert shown() == expected, (what, screen.texts())
+
+    for key, label, description in MY_DESCRIPTIONS:
+        if key not in s:
+            continue
+        screen.focus(f"{label}:")
+        wait_for_shown([description], f"the description of {label}")
+    screen.focus("Back")
+    wait_for_shown([], "no description on Back")
+
+
+TWO_VESSELS = [{"name": "portafilter", "weight": 512.3}, {"name": "dosing cup", "weight": 32.48}]
+
+
+def open_vessels(screen):
+    open_my_changes(screen)
+    screen.select("vessels:")
+    screen.wait_for_bubble("vesselsSettings")
+
+
+def test_vessels_lists_them_and_deletes_one(screen, backend, restore):
+    """Protects: the vessels menu: each vessel with its weight, "add vessel" with the scale's reading,
+    a vessel's own entries, delete saving the list without it, and Back reopening Met Mods.
+
+    Limit: the emulated scale reads about 0 g, and its readings replace any set in the Dial, so adding a
+    vessel and saving its weight again, and naming it on the keyboard, are only seen on a machine."""
+    if "scale_vessels" not in settings(backend):
+        pytest.skip("this backend has no scale_vessels setting")
+    post_settings(backend, {"scale_vessels": TWO_VESSELS})
+    open_vessels(screen)
+    s = settings(backend)
+    use = [f"use vessels: {'ENABLED' if s['scale_vessel_subtract'] else 'DISABLED'}"] if "scale_vessel_subtract" in s else []
+    assert walk(screen) == [*use, "portafilter: 512.30 g", "dosing cup: 32.48 g", "add vessel: scale empty", "Back"]
+    screen.select("dosing cup:")
+    wait_for_focused(screen, "update weight: scale empty")
+    assert walk(screen) == ["update weight: scale empty", "rename", "delete", "Back"]
+    screen.select("delete")
+    wait_for_setting(backend, "scale_vessels", TWO_VESSELS[:1])
+    wait_for_focused(screen, "portafilter: 512.30 g")
+    screen.select("Back")
+    screen.wait_for_bubble("myChangesSettings")
+
+
+def test_add_vessel_ignores_an_empty_scale(screen, backend, restore):
+    """Protects: "add vessel" refusing a reading under 1 g (VesselsSettings.smallestVessel): pressed with
+    nothing on the scale it would save a vessel weighing nothing."""
+    if "scale_vessels" not in settings(backend):
+        pytest.skip("this backend has no scale_vessels setting")
+    post_settings(backend, {"scale_vessels": []})
+    open_vessels(screen)
+    screen.select("add vessel:")
+    time.sleep(1)
+    assert screen.focused() == "add vessel: scale empty"
+    assert settings(backend)["scale_vessels"] == []
+
+
+@pytest.mark.parametrize("key,label", MY_TOGGLES)
+def test_my_changes_toggles_its_setting(screen, backend, restore, key, label):
+    """Protects: turning each of Met Mods' settings on and off at the Dial: without it the setting is in
+    the backend but out of reach."""
+    s = settings(backend)
+    if key not in s:
+        pytest.skip(f"this backend has no {key} setting")
+    before = s[key]
+    open_my_changes(screen)
+    screen.focus(f"{label}:")
+    screen.controls.push()
+    wait_for_setting(backend, key, not before)
+    wait_for_focused(screen, f"{label}: {'ENABLED' if not before else 'DISABLED'}")
+    screen.controls.push()
+    wait_for_setting(backend, key, before)
+
+
+def test_use_vessels_toggles_the_vessels(screen, backend, restore):
+    """Protects: "use vessels" at the top of the vessels menu turning scale_vessel_subtract on and off: the
+    vessels' only switch, so without it they could not be turned off."""
+    s = settings(backend)
+    if "scale_vessel_subtract" not in s:
+        pytest.skip("this backend has no scale_vessel_subtract setting")
+    before = s["scale_vessel_subtract"]
+    open_vessels(screen)
+    screen.focus("use vessels:")
+    screen.controls.push()
+    wait_for_setting(backend, "scale_vessel_subtract", not before)
+    wait_for_focused(screen, f"use vessels: {'ENABLED' if not before else 'DISABLED'}")
+    screen.controls.push()
+    wait_for_setting(backend, "scale_vessel_subtract", before)
 
 
 # ---- Device Info (test_dial_02_home.py)

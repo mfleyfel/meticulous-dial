@@ -5,6 +5,11 @@
 // the control's colour that follows the machine's streamed setpoint (150 ms linear) with a comet trail
 // behind it while the knob turns, and "Target x.x bar" under the value. It goes home once the machine is
 // idle; a double click finishes the shot during a profile stage (the only screen allowed to), else aborts.
+//
+// Met Mods' Profile Features (profile_adjust): the last shot of the running profile, from the history, rides along. A faint
+// needle shows its pressure at the same point of the profile, and the line under the value says how far
+// the cup's weight is ahead of or behind it; past its end the line gives its weight and time instead. Not
+// for manual brews, which have nothing to compare with.
 import QtQuick
 import Dial
 import "BrewLogic.js" as Logic
@@ -45,6 +50,91 @@ Item {
     readonly property bool dialProbe_targetShown: showTarget
     readonly property bool dialProbe_trail: trail !== null
     readonly property bool dialProbe_flowRing: flowRing
+    readonly property bool dialProbe_ghostShown: ghostShown
+    readonly property string dialProbe_ghostLine: ghostLine
+    readonly property real dialProbe_ghostDeg: ghostDeg
+
+    // ---- the ghost (profile_adjust)
+    readonly property bool ghostOn: BackendSettings.value("profile_adjust", false) === true
+    // The samples of the profile's last shot, or [] while there is none.
+    property var ghostSamples: []
+    property string ghostProfileId: ""
+    readonly property string runningProfileId: {
+        const last = Profiles.lastProfile && Profiles.lastProfile.profile
+        return last && last.id ? last.id : ""
+    }
+    readonly property bool ghostShown: ghostOn && !isManualBrew && ghostSamples.length > 1
+    readonly property var ghostNow: ghostShown ? ghostAt(Stats.profileTime) : null
+    readonly property var ghostEnd: ghostShown ? ghostSamples[ghostSamples.length - 1] : null
+    readonly property real ghostDeg: {
+        if (!ghostNow) return 0
+        const a = Math.round(Geo.toDeg(Geo.valueToAngleRad(ghostNow.pressure, 0, maxValue)))
+        return isNaN(a) ? 0 : a
+    }
+    // "+1.4 g vs last shot" while the last shot ran; after its end, what it came to.
+    readonly property string ghostLine: {
+        if (!ghostShown) return ""
+        if (Stats.profileTime > sampleTime(ghostEnd)) {
+            const weight = sampleValue(ghostEnd, "weight")
+            const seconds = (sampleTime(ghostEnd) / 1000).toFixed(1)
+            if (!isFinite(weight)) return "Last shot ended at " + seconds + " s"
+            return "Last shot: " + weight.toFixed(1) + " g in " + seconds + " s"
+        }
+        const now = Number(Stats.sensors.w)
+        if (!isFinite(now) || !isFinite(ghostNow.weight)) return ""
+        const gap = now - ghostNow.weight
+        const sign = gap >= 0 ? "+" : "-"
+        return sign + Math.abs(gap).toFixed(1) + " g vs last shot"
+    }
+
+    // The last shot of the running profile: the one running is not in the history until it ends.
+    function fetchGhost() {
+        if (!ghostOn || isManualBrew || !runningProfileId || runningProfileId === ghostProfileId) return
+        const id = runningProfileId
+        ghostProfileId = id
+        ghostSamples = []
+        Api.searchHistory({ ids: [id], dump_data: true, max_results: 1 }).then(res => {
+            if (id !== barometer.runningProfileId) return
+            const shot = res && res.history ? res.history[0] : null
+            const data = shot && Array.isArray(shot.data) ? shot.data : []
+            barometer.ghostSamples = data.filter(s => isFinite(barometer.sampleTime(s)))
+        }).catch(error => console.error("Ghost shot query failed:", error && error.message ? error.message : error))
+    }
+    onRunningProfileIdChanged: fetchGhost()
+    onGhostOnChanged: fetchGhost()
+
+    function sampleTime(sample) {
+        const t = sample.profile_time !== undefined ? sample.profile_time : sample.time
+        return Number(t)
+    }
+    function sampleValue(sample, key) {
+        const n = sample && sample.shot ? Number(sample.shot[key]) : NaN
+        return isFinite(n) ? n : NaN
+    }
+    // The last shot's pressure and weight at `time` (ms of the profile), between the samples either side.
+    function ghostAt(time) {
+        const s = ghostSamples
+        let low = 0
+        let high = s.length - 1
+        if (time <= sampleTime(s[0])) high = 0
+        while (low < high) {
+            const mid = Math.ceil((low + high) / 2)
+            if (sampleTime(s[mid]) <= time) low = mid
+            else high = mid - 1
+        }
+        const a = s[low]
+        const b = s[Math.min(low + 1, s.length - 1)]
+        const span = sampleTime(b) - sampleTime(a)
+        const f = span > 0 ? Math.max(0, Math.min(1, (time - sampleTime(a)) / span)) : 0
+        const mix = key => {
+            const va = sampleValue(a, key)
+            const vb = sampleValue(b, key)
+            if (!isFinite(vb)) return va
+            if (!isFinite(va)) return vb
+            return va + (vb - va) * f
+        }
+        return { pressure: mix("pressure"), weight: mix("weight") }
+    }
 
     // Seed on entering a manual brew or switching control, drop everything on leaving one.
     function seedEffect() {
@@ -95,6 +185,7 @@ Item {
         waitingEffect()
         seedEffect()
         streamEffect()
+        fetchGhost()
     }
 
     function brewDoubleClick() {
@@ -169,10 +260,25 @@ Item {
         font.pixelSize: 14
         font.letterSpacing: 1.125
     }
+    // The ghost: the weight against the last shot, where a manual brew has its target.
+    Text {
+        visible: barometer.ghostShown
+        x: barometer.contentX
+        y: 197
+        width: 290
+        height: 14
+        horizontalAlignment: Text.AlignHCenter
+        verticalAlignment: Text.AlignVCenter
+        text: barometer.ghostLine
+        color: barometer.labelGray
+        font.family: Theme.fontRegular
+        font.pixelSize: 14
+        font.letterSpacing: 1.125
+    }
 
     // .columns-grid: two 120 px columns 50 px apart, rows 33 px apart; label 14 px, value Mono 33 px with
     // its unit 5 px after it (the -53 px margin keeps the value centered).
-    readonly property int gridY: isManualBrew ? 217 : 205
+    readonly property int gridY: isManualBrew || ghostShown ? 217 : 205
     readonly property var cells: [
         { label: "Time", value: Logic.formatStatValue(Stats.profileTime, 1, 1000), unit: "sec" },
         { label: flowRing ? "Pressure" : "Flow", value: Logic.formatStatValue(flowRing ? Stats.sensors.p : Stats.sensors.f, 1), unit: flowRing ? "bar" : "ml/s" },
@@ -272,6 +378,24 @@ Item {
             height: 3
             color: barometer.targetColor
             antialiasing: true
+        }
+    }
+
+    // The ghost: the last shot's needle, under the real one, thinner and faint.
+    Rectangle {
+        visible: barometer.ghostShown && barometer.ghostNow !== null
+        x: Geo.ARC_RADIUS
+        // Centred on the real needle's line (4 px from ARC_RADIUS).
+        y: Geo.ARC_RADIUS + 0.5
+        width: Geo.NEEDLE_LENGTH
+        height: 3
+        color: "white"
+        opacity: 0.3
+        antialiasing: true
+        transformOrigin: Item.Left
+        rotation: barometer.ghostDeg
+        Behavior on rotation {
+            NumberAnimation { duration: 200 }
         }
     }
 

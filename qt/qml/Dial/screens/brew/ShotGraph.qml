@@ -33,6 +33,12 @@ Item {
 
     property bool loading: false
     property var shot: undefined
+    // Met Mods' Profile Features (profile_adjust): the profile's shot before this one, drawn faintly under it on the same time
+    // scale (cut at this shot's end), or undefined.
+    readonly property bool ghostOn: BackendSettings.value("profile_adjust", false) === true
+    property var ghostShot: undefined
+    readonly property var ghostSamples: ghostShot && Array.isArray(ghostShot.data) ? ghostShot.data : []
+    readonly property bool dialProbe_ghostCurves: ghostSamples.length > 1 && count > 1
     property int selectedIndex: 0
     readonly property var samples: shot ? shot.data : []
     readonly property int count: samples.length
@@ -40,6 +46,9 @@ Item {
     readonly property real startTime: count ? samples[0].time : 0
     readonly property real endTime: count ? samples[count - 1].time : 0
     readonly property int gestureProgress: shot ? Math.round(Math.max(0, count - 1) / 50) : 0
+    // The shot's end weight (g) and time (s), as the annotations show them.
+    readonly property real endWeight: valueOf(count ? samples[count - 1] : null, "weight")
+    readonly property real endSeconds: (count ? samples[count - 1].time : 0) / 1000 || 0
 
     // Test probes: whether the graph shows a shot, and what the selection reads.
     readonly property bool dialProbe_graphShown: count > 0 && !loading
@@ -64,6 +73,7 @@ Item {
     property int _request: 0
     function fetch() {
         shot = undefined
+        ghostShot = undefined
         selectedIndex = 0
         if (!profile || !profile.id) {
             loading = false
@@ -71,7 +81,7 @@ Item {
         }
         const request = ++_request
         loading = true
-        const query = { ids: [profile.id], dump_data: true, max_results: 1 }
+        const query = { ids: [profile.id], dump_data: true, max_results: ghostOn ? 2 : 1 }
         const attempt = (n) => Api.searchHistory(query).catch(error => {
             if (n >= 3) throw error
             return new Promise(resolve => {
@@ -84,6 +94,7 @@ Item {
         attempt(0).then(res => {
             if (request !== _request) return
             shot = res && res.history ? res.history[0] : undefined
+            ghostShot = ghostOn && res && res.history ? res.history[1] : undefined
             loading = false
         }).catch(error => {
             if (request !== _request) return
@@ -172,6 +183,47 @@ Item {
                 }
             }
 
+            // The ghost: the shot before, each curve faint and thinner, under this shot's curves.
+            Item {
+                anchors.fill: parent
+                clip: true
+                visible: graph.ghostSamples.length > 1
+                Repeater {
+                    model: graph.types.length
+                    delegate: PlotLine {
+                        id: ghostCurve
+                        required property int index
+                        readonly property var type: graph.types[index]
+                        anchors.fill: parent
+                        xMin: 0
+                        xMax: Math.max(graph.endTime - graph.startTime, 1)
+                        yMin: type.min
+                        yMax: type.max
+                        color: type.color
+                        opacity: 0.3
+                        lineWidth: 1.5
+                        function rebuild() {
+                            const flat = []
+                            const d = graph.ghostSamples
+                            const start = d.length ? d[0].time : 0
+                            for (let i = 0; i < d.length; i++) {
+                                const value = d[i].shot ? graph.number(d[i].shot[type.key]) : NaN
+                                if (!isFinite(value)) continue
+                                flat.push(d[i].time - start)
+                                flat.push(Math.min(type.max, Math.max(type.min, value)))
+                            }
+                            setFlat(flat)
+                        }
+                        Connections {
+                            target: graph
+                            function onGhostShotChanged() { ghostCurve.rebuild() }
+                            function onShotChanged() { ghostCurve.rebuild() }
+                        }
+                        Component.onCompleted: rebuild()
+                    }
+                }
+            }
+
             // getGraphPath: x over the shot's time, y clamped to the type's range
             Repeater {
                 model: graph.types.length
@@ -227,13 +279,13 @@ Item {
             ValueText {
                 x: graph.graphWidth + 5
                 baselineY: -5
-                value: graph.valueOf(graph.count ? graph.samples[graph.count - 1] : null, "weight").toFixed(1)
+                value: graph.endWeight.toFixed(1)
                 unit: "g"
             }
             ValueText {
                 x: graph.graphWidth + 5
                 baselineY: graph.graphHeight + 20
-                value: ((graph.count ? graph.samples[graph.count - 1].time : 0) / 1000 || 0.0).toFixed(1)
+                value: graph.endSeconds.toFixed(1)
                 unit: "s"
             }
 

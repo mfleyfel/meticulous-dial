@@ -4,6 +4,14 @@
 //   - tare held 250 ms: opens the small scale and pulls it up 20 px for 0.7 s; at the end it grows to the
 //     full screen (modal: main.qml disables the router and the bubble while `visibility` is "full").
 //     Letting go during the pull springs it back.
+//   - double tare with the Met Mods scale_double_tap_full setting: opens the full screen straight away,
+//     from closed or small (the full one still closes).
+//   - names a Met Mods vessel it recognises over the weight, and with scale_vessel_subtract shows the
+//     weight less the vessel's (see detectedVessel). On the full screen a twist of the knob turns the
+//     subtraction on or off, once per twist (see twist()).
+//   - with scale_vessel_subtract, on the heating screen: opens the small scale by itself once a saved vessel
+//     has been on it for half a second, keeps it open while the vessel stays, and closes it 5 s after the
+//     vessel comes off (see autoOpened).
 //   - closes on a double tare, the context button, a press (small), click / double click / long press
 //     (full, after the press's release), a shot starting, 10 s (small) or 20 min (full) without a weight
 //     change over 2 g.
@@ -37,6 +45,7 @@ Item {
     readonly property int coolDownTimeMS: 1 * 60 * 1000
     readonly property int tareHoldThreshold: 250
     readonly property int largeScalePressThreshold: 700
+    readonly property bool doubleTapFull: BackendSettings.value("scale_double_tap_full", false) === true
 
     property bool encoderPressed: false
     property bool longEncoderPending: false
@@ -54,6 +63,8 @@ Item {
 
     function closeScale() {
         longEncoderPending = false
+        autoOpened = false
+        vesselGoneTimer.stop()
         // avoid setting the state to closed_hot if called from closed_*
         if (status === "open") {
             coolScaleTimer.restart()
@@ -63,10 +74,24 @@ Item {
     }
     function openScale(newSize) {
         longEncoderPending = false
+        autoOpened = false
+        vesselGoneTimer.stop()
         coolScaleTimer.stop()
         setScaleState("open", newSize)
     }
+    // A twist of the knob on the full scale: turns the vessel subtraction on or off, only while a vessel is
+    // recognised (so the change shows). A twist sends a turn per click; the clicks that follow within half
+    // a second of the last one belong to the same twist and change nothing.
+    function twist() {
+        if (status !== "open" || size !== "full" || detectedVessel === null) return
+        const newTwist = !twistTimer.running
+        twistTimer.restart()
+        if (newTwist) BackendSettings.update({ scale_vessel_subtract: !vesselSubtract }).catch(() => {})
+    }
     function tare() {
+        // A tare takes the vessel's weight off the reading, so it is no longer recognised: the scale goes
+        // back to closing on its own.
+        handBackAutoScale()
         emittedActions = emittedActions.concat([["action", "tare"]])
         Backend.action("tare")
     }
@@ -105,7 +130,12 @@ Item {
     Timer {
         id: hideTimer
         interval: 10000
-        onTriggered: scale.closeScale()
+        // The scale opened for a vessel stays while the vessel does (vesselGoneTimer closes it).
+        onTriggered: if (!scale.autoOpened) scale.closeScale()
+    }
+    Timer {
+        id: twistTimer
+        interval: 500
     }
     Timer {
         id: tareHoldThresholdTimer
@@ -132,6 +162,8 @@ Item {
             scale.encoderPressed = false
             if (scale.longEncoderPending) scale.closeScale()
         }
+        onTurnLeft: scale.twist()
+        onTurnRight: scale.twist()
         onClick: if (scale.size === "full") scale.closeScale()
         onDoubleClick: if (scale.size === "full") scale.closeScale()
         onLongEncoder: {
@@ -167,7 +199,13 @@ Item {
                 break
             }
         }
-        onDoubleTare: scale.closeScale()
+        onDoubleTare: {
+            // The quick way to what holding the tare does; the firmware sends no single tare for it, so
+            // the scale is not tared on the way.
+            const full = scale.status === "open" && scale.size === "full"
+            if (scale.doubleTapFull && !full) scale.openScale("full")
+            else scale.closeScale()
+        }
         onContext: scale.closeScale()
     }
     // On the screens without the overlay a tare press tares right away.
@@ -347,8 +385,90 @@ Item {
     // as in React).
     readonly property real weight: Stats.sensors.w || 0
     readonly property bool scaleConnected: !isNaN(weight)
-    readonly property string formatted: scaleConnected ? weight.toFixed(1) : ""
-    readonly property string padded: formatted.length >= 5 ? formatted : "00000".slice(formatted.length) + formatted
+    // The Met Mods scale_two_decimals setting: 0.01 g, padded to six characters (000.00) in digits
+    // 5/6 the size, so the row keeps the width of 000.0. Shots never show it: a shot starting closes
+    // the scale.
+    readonly property bool twoDecimals: BackendSettings.value("scale_two_decimals", false) === true
+    readonly property int padLength: twoDecimals ? 6 : 5
+    readonly property int weightPixelSize: twoDecimals ? 92 : 110
+    // The Met Mods vessels (scale_vessels): a reading from a vessel's weight to 50 g more is that vessel
+    // with up to 50 g in it, so the vessel and the beans go on together, with no tare first. Half a gram
+    // under still counts, for the scale's drift. Where two vessels' ranges overlap the heavier one wins.
+    // The vessel is always named over the weight; with scale_vessel_subtract its weight is taken off (never
+    // below 0). Anything else (a tared cup) reads as it is.
+    readonly property real vesselWindow: 50
+    readonly property real vesselTolerance: 0.5
+    readonly property var vessels: {
+        const saved = BackendSettings.value("scale_vessels", [])
+        return Array.isArray(saved) ? saved.filter(v => v && Number(v.weight) > 0) : []
+    }
+    readonly property var detectedVessel: {
+        let found = null
+        for (const v of vessels) {
+            const w = Number(v.weight)
+            const inRange = weight >= w - vesselTolerance && weight <= w + vesselWindow
+            if (inRange && (found === null || w > Number(found.weight))) found = v
+        }
+        return found
+    }
+    readonly property bool vesselSubtract: BackendSettings.value("scale_vessel_subtract", false) === true
+    readonly property bool subtractingVessel: vesselSubtract && detectedVessel !== null
+    readonly property real shownWeight: subtractingVessel ? Math.max(0, weight - Number(detectedVessel.weight)) : weight
+    readonly property string formatted: scaleConnected ? shownWeight.toFixed(twoDecimals ? 2 : 1) : ""
+    readonly property string padded: formatted.length >= padLength ? formatted : "000000".slice(0, padLength - formatted.length) + formatted
+
+    // ---- the scale for a vessel (scale_vessel_subtract, on the heating screen only)
+    // The vessel recognised, as a string: detectedVessel is worked out again with each reading.
+    readonly property string vesselKey: detectedVessel === null ? "" : String(detectedVessel.name) + "@" + detectedVessel.weight
+    readonly property bool onHeating: Nav.screen === "heating"
+    // The small scale was opened for the vessel on it. Any other opening or closing, a tare, or leaving the
+    // heating screen ends that, and the scale behaves as usual again.
+    property bool autoOpened: false
+    // A vessel may open the scale: set once no vessel is on the scale, or on coming to the heating screen,
+    // so a scale closed by hand stays closed until the vessel has come off.
+    property bool autoArmed: true
+    onVesselKeyChanged: updateAutoScale()
+    onVesselSubtractChanged: updateAutoScale()
+    onOnHeatingChanged: {
+        if (onHeating) autoArmed = true
+        else handBackAutoScale()
+        updateAutoScale()
+    }
+    function updateAutoScale() {
+        if (vesselKey === "") autoArmed = true
+        if (autoOpened) {
+            if (vesselKey === "") vesselGoneTimer.restart()
+            else vesselGoneTimer.stop()
+            return
+        }
+        if (canAutoOpen()) vesselSettleTimer.restart()
+        else vesselSettleTimer.stop()
+    }
+    function canAutoOpen() {
+        return vesselSubtract && onHeating && autoArmed && vesselKey !== "" && status !== "open" && !Stats.extracting
+    }
+    function handBackAutoScale() {
+        if (!autoOpened) return
+        autoOpened = false
+        vesselGoneTimer.stop()
+        hideTimer.restart()
+    }
+    // Half a second on the scale, so setting the vessel down does not open it on the way.
+    Timer {
+        id: vesselSettleTimer
+        interval: 500
+        onTriggered: {
+            if (!scale.canAutoOpen()) return
+            scale.openScale("small")
+            scale.autoOpened = true
+            scale.autoArmed = false
+        }
+    }
+    Timer {
+        id: vesselGoneTimer
+        interval: 5000
+        onTriggered: if (scale.autoOpened && scale.vesselKey === "") scale.closeScale()
+    }
 
     Item {
         id: motion
@@ -384,38 +504,52 @@ Item {
                 width: card.width
                 height: card.contentHeight
 
-                // .scale-weight: ABC Diatype Mono 110 px, line-height 1, #e7e7e7, letter-spacing -2 %;
-                // the zero padding to five characters at 10 % opacity, "g" (50 px) 60 px down at its right.
+                // .scale-weight: ABC Diatype Mono 110 px (92 px with two decimals), line-height 1, #e7e7e7,
+                // letter-spacing -2 %; the zero padding at 10 % opacity, "g" (50 px) on the digits' baseline
+                // at its right (60 px down at 110 px).
                 Row {
                     id: weightRow
                     visible: scale.scaleConnected
                     x: (parent.width - width) / 2
-                    y: (parent.height - 110) / 2
+                    y: (parent.height - scale.weightPixelSize) / 2
                     Text {
                         text: scale.padded.slice(0, scale.padded.length - scale.formatted.length)
                         color: "#e7e7e7"
                         opacity: 0.1
                         font.family: Theme.fontMono
-                        font.pixelSize: 110
-                        font.letterSpacing: -2.2
+                        font.pixelSize: scale.weightPixelSize
+                        font.letterSpacing: -scale.weightPixelSize * 0.02
                     }
                     Text {
                         text: scale.formatted
                         color: "#e7e7e7"
                         font.family: Theme.fontMono
-                        font.pixelSize: 110
-                        font.letterSpacing: -2.2
+                        font.pixelSize: scale.weightPixelSize
+                        font.letterSpacing: -scale.weightPixelSize * 0.02
                     }
                 }
                 Text {
                     visible: scale.scaleConnected
                     x: weightRow.x + weightRow.width
-                    y: weightRow.y + 60
+                    y: weightRow.y + scale.weightPixelSize - 50
                     text: "g"
                     color: "#e7e7e7"
                     font.family: Theme.fontMono
                     font.pixelSize: 50
                     font.letterSpacing: -1
+                }
+                // Above the weight, so it shows on the small card too: the vessel recognised, "on" when its
+                // weight is taken off, dimmer when not.
+                Text {
+                    visible: scale.scaleConnected && scale.detectedVessel !== null
+                    x: (parent.width - width) / 2
+                    y: weightRow.y - height - 4
+                    text: scale.detectedVessel === null ? ""
+                          : scale.detectedVessel.name + (scale.subtractingVessel ? ": on" : ": off")
+                    color: "#e7e7e7"
+                    opacity: scale.subtractingVessel ? 0.85 : 0.35
+                    font.family: Theme.fontMono
+                    font.pixelSize: 26
                 }
                 Text {
                     visible: !scale.scaleConnected
@@ -435,7 +569,8 @@ Item {
             status: status, size: size, visibility: visibility, shown: shown, shownSize: shownSize,
             settled: !cardAnimation.running && !pullAnimation.running && !springAnimation.running,
             scale: scaleS, tyFrac: tyFrac, geomE: geomE, pullY: motion.pullY, actions: emittedActions,
-            currentAnimation: currentAnimation, text: padded + "g"
+            currentAnimation: currentAnimation, text: padded + "g", subtractingVessel: subtractingVessel,
+            vessel: detectedVessel === null ? "" : String(detectedVessel.name), autoOpened: autoOpened
         }
     }
 }
