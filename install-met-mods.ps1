@@ -52,9 +52,22 @@ $Repositories = [ordered]@{
     backend = 'mfleyfel/meticulous-backend'
 }
 
+# Ends the script with an exit code, first waiting for Enter: started with Run with PowerShell, its window
+# closes as soon as it ends, before its last lines can be read.
+function Exit-Install([int] $Code) {
+    Write-Host ''
+    Read-Host 'Press Enter to close' | Out-Null
+    exit $Code
+}
+
 function Stop-Install([string] $Message) {
     Write-Host $Message -ForegroundColor Red
-    exit 1
+    Exit-Install 1
+}
+
+trap {
+    Write-Host $_ -ForegroundColor Red
+    Exit-Install 1
 }
 
 # A repository's latest release, or with -Pre its newest pre-release; $null if it has none.
@@ -224,7 +237,7 @@ function Confirm-Install([string] $Question = 'Install anyway? [y/N]') {
     $answer = Read-Host $Question
     if ($answer -notmatch '^(y|yes)$') {
         Write-Host 'Nothing installed.'
-        exit 1
+        Exit-Install 1
     }
 }
 
@@ -377,7 +390,7 @@ while ($true) {
         $Machine = (Read-Host "Your machine's IP address (on the machine: Wifi > See network details > IP)").Trim()
         if (-not $Machine) {
             Write-Host 'Nothing installed.'
-            exit 1
+            Exit-Install 1
         }
 
         $machineTyped = $true
@@ -439,6 +452,20 @@ if ($machineTyped -and $machineInfo.hostname) {
 if ($machineInfo) {
     New-Item -ItemType Directory -Force -Path $KnownHostsFolder | Out-Null
     Set-Content -Path $SavedMachinePath -Value $Machine -Encoding ASCII
+}
+
+# SSH is a switch on the machine, off unless the user turned it on: the machine's settings say which.
+if ($machineInfo) {
+    try {
+        $machineSettings = Invoke-RestMethod "http://$MachineHost/api/v1/settings" -TimeoutSec 5
+    } catch {
+        $machineSettings = $null
+    }
+
+    if ($machineSettings -and $machineSettings.ssh_enabled -eq $false) {
+        Write-Host 'SSH is turned off on your machine.' -ForegroundColor Red
+        Stop-Install 'Turn it on in config > Advanced Settings > SSH, then run this again.'
+    }
 }
 
 if ($MachinePort -eq 22) {
@@ -568,7 +595,7 @@ if ($login -eq 'password') {
         $password = Read-Host 'Password' -AsSecureString
         if ($password.Length -eq 0) {
             Write-Host 'Nothing installed.'
-            exit 1
+            Exit-Install 1
         }
 
         Write-Host ''
@@ -746,10 +773,12 @@ try {
     }
 
     if ($ssh.ExitCode -ne 0) {
-        exit 1
+        Exit-Install 1
     }
 
     Write-Host "Met Mods is installed. Its settings are in Experimental > Met Mods." -ForegroundColor Green
 } finally {
     Remove-Item -Recurse -Force -Path $work
 }
+
+Exit-Install 0
