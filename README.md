@@ -34,7 +34,8 @@ powershell -ExecutionPolicy Bypass -File .\install-met-mods.ps1
 ```
 
 It asks for your machine's IP address, shown on the machine in Wifi > See
-network details, and its password. It downloads the latest Met Mods to your
+network details, and its password, which it can save on your PC so it doesn't
+ask again. It remembers the machine for next time. It downloads the latest Met Mods to your
 PC, checks the download, then sends it to your machine and installs it there.
 It only installs while the machine isn't in use. Run the second line again to
 update.

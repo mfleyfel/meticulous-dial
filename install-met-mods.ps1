@@ -12,21 +12,26 @@ The script keeps its own record of the machine's SSH identity, in ~/.ssh/met-mod
 the user's known_hosts alone. A Meticulous update gives the machine a new identity: the script asks
 before accepting it.
 
+Unless a login key works, it asks for the machine's root password itself and hands it to ssh through
+SSH_ASKPASS. The user can save it in ~/.ssh/met-mods_password, encrypted for their Windows account; it's
+saved only once the machine has accepted it, and forgotten if the machine stops accepting it.
+
 Met Mods is built from Meticulous's beta. Before downloading, it asks whether to go on if the machine is
 on another channel, or its Dial or backend has commits the Met Mods build doesn't.
 
 Met Mods are unofficial: not made, tested or supported by Meticulous.
 
 .PARAMETER Machine
-The machine's address, hostname or SSH alias; asked for when left out. Logs in as root unless it names a
-user (user@address).
+The machine's address, hostname or SSH alias. Left out, the script uses the one that worked last time,
+kept in ~/.ssh/met-mods_machine, or asks for its IP address. A typed IP address is swapped for the
+machine's own <hostname>.local name when that answers, so it keeps working when the IP changes. Logs in as root unless it names a user (user@address).
 
 .PARAMETER Pre
 Installs the newest pre-releases instead: the untested builds of the latest pushes, for testing.
 
 .PARAMETER Force
-Installs without asking about the machine's channel, software or identity, and even when its state
-can't be read or it isn't idle.
+Installs without asking about the machine's channel, software or identity, and even when its API doesn't
+answer, its state can't be read or it isn't idle.
 
 .EXAMPLE
 .\install-met-mods.ps1 -Machine 192.168.1.20
@@ -98,16 +103,26 @@ function Show-DownloadMeter([switch] $Last) {
     $downloaded = '{0:0.0}' -f ($script:downloadedBytes / 1MB)
     if ($script:downloadSize) {
         $fraction = [Math]::Min(1.0, [double] $script:downloadedBytes / $script:downloadSize)
-        $filled = [int] [Math]::Floor($fraction * 30)
-        $bar = ([string] [char] 0x2588 * $filled) + ([string] [char] 0x2591 * (30 - $filled))
-        $percent = [int] [Math]::Floor($fraction * 100)
         $total = '{0:0.0}' -f ($script:downloadSize / 1MB)
-        $line = "Downloading Met Mods  $bar  $percent%  $downloaded of $total MB"
+        Write-Meter "Downloading Met Mods  $(Get-MeterBar $fraction)  $downloaded of $total MB"
     } else {
-        $line = "Downloading Met Mods  $downloaded MB"
+        Write-Meter "Downloading Met Mods  $downloaded MB"
     }
+}
 
-    Write-Host -NoNewline "`r$line"
+# A meter's bar and percentage for a fraction from 0 to 1.
+function Get-MeterBar([double] $Fraction) {
+    $filled = [int] [Math]::Floor($Fraction * 30)
+    $bar = ([string] [char] 0x2588 * $filled) + ([string] [char] 0x2591 * (30 - $filled))
+    $percent = [int] [Math]::Floor($Fraction * 100)
+    return "$bar  $percent%"
+}
+
+# Redraws the meter's line in place, padded to cover a longer line drawn before it.
+function Write-Meter([string] $Line) {
+    $padded = $Line.PadRight($script:meterWidth)
+    $script:meterWidth = $Line.Length
+    Write-Host -NoNewline "`r$padded"
 }
 
 # Downloads a file to a path, adding its bytes to the download meter as they arrive.
@@ -147,33 +162,31 @@ function Resolve-Machine {
     }
 }
 
-# Meticulous's software on the machine, from its API; $null if it can't be reached. The image records the
-# commits it was built from, and they stay the same once Met Mods replaces the packages.
+# Meticulous's software on the machine, from its API; $null if no Meticulous machine answers there. The
+# image records the commits it was built from, and they stay the same once Met Mods replaces the packages.
 function Get-MachineInfo {
     try {
-        return Invoke-RestMethod "http://$MachineHost/api/v1/machine" -TimeoutSec 5
+        $info = Invoke-RestMethod "http://$MachineHost/api/v1/machine" -TimeoutSec 5
     } catch {
         return $null
     }
-}
 
-# Whether this script has recorded the machine's identity: it has connected before.
-function Test-IdentityRecorded {
-    $ErrorActionPreference = 'Continue'
-    if (-not (Test-Path $KnownHostsPath)) {
-        return $false
+    # Something else at that address, a router's web page say, can answer too.
+    if ($info -isnot [psobject] -or $info.PSObject.Properties.Name -notcontains 'serial') {
+        return $null
     }
 
-    return [bool] (& ssh-keygen -F $HostEntry -f $KnownHostsPath 2>$null)
+    return $info
 }
 
-# Whether the machine shows another identity than the recorded one. ssh checks it before logging in, so
-# a connection that may not ask for a password is enough, and ssh's own warning says when it changed.
+# Tries to log in without a password, as a login key would, and returns how it went: 'ok' if it logged
+# in, 'changed' if the machine's identity isn't the recorded one, 'unreachable' if SSH doesn't answer, or
+# 'password' if it needs the password. A machine it hasn't met before gets its identity recorded.
 # (Windows' ssh-keyscan can't read the machine's keys: it doesn't support the key exchange it offers.)
-function Test-IdentityChanged {
+function Test-Login {
     $start = New-Object Diagnostics.ProcessStartInfo
     $start.FileName = (Get-Command ssh).Source
-    $start.Arguments = "-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=5 -o $KnownHostsOption $target exit"
+    $start.Arguments = "-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5 -o $KnownHostsOption $target exit"
     $start.UseShellExecute = $false
     $start.RedirectStandardInput = $true
     $start.RedirectStandardError = $true
@@ -181,7 +194,19 @@ function Test-IdentityChanged {
     $probe.StandardInput.Close()
     $errors = $probe.StandardError.ReadToEnd()
     $probe.WaitForExit()
-    return $errors.Contains('REMOTE HOST IDENTIFICATION HAS CHANGED')
+    if ($probe.ExitCode -eq 0) {
+        return 'ok'
+    }
+
+    if ($errors.Contains('REMOTE HOST IDENTIFICATION HAS CHANGED')) {
+        return 'changed'
+    }
+
+    if ($errors.Contains('Permission denied')) {
+        return 'password'
+    }
+
+    return 'unreachable'
 }
 
 # Forgets the machine's recorded identity, so the next connection records the new one.
@@ -203,16 +228,40 @@ function Confirm-Install([string] $Question = 'Install anyway? [y/N]') {
     }
 }
 
+# What ssh runs for the password, as SSH_ASKPASS: decrypts it from the file MET_MODS_PASSWORD_FILE names
+# and prints it for ssh. Only the Windows account that encrypted it can.
+$AskPassScript = @'
+@powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$password = Get-Content -LiteralPath $env:MET_MODS_PASSWORD_FILE | ConvertTo-SecureString; [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($password))"
+'@
+
 # What runs on the machine: unless forced, checks it is idle, then installs both packages, restarts them
-# and checks they run. It deletes the copies whatever happens.
+# and checks they run. It deletes the copies whatever happens. Its output goes to the PC, which draws
+# "PROGRESS <percent> <step>" lines as the install meter and shows "FAIL <message>" lines in red.
 $MachineScript = @'
 set -eu
-force=$1
 cd /tmp
-trap 'rm -f /tmp/meticulous-dial_arm64.deb /tmp/meticulous-backend_arm64.deb /tmp/met-mods-install.sh' EXIT
+files='/tmp/meticulous-backend_arm64.deb /tmp/meticulous-dial_arm64.deb /tmp/met-mods-install.sh'
+progress=/tmp/met-mods-progress
+
+# Run as "service": the install itself, as a service of its own rather than part of the SSH session, so
+# it finishes even if the connection drops (Ctrl+C on the PC, say) instead of leaving the packages half
+# replaced. It writes each step to the progress file, and deletes the files when it's done.
+if [ "$1" = service ]; then
+    trap "rm -f $files" EXIT
+    echo "0 Installing (1 of 2)" > "$progress"
+    dpkg -i /tmp/meticulous-backend_arm64.deb >/dev/null
+    echo "30 Installing (2 of 2)" > "$progress"
+    dpkg -i /tmp/meticulous-dial_arm64.deb >/dev/null
+    echo "60 Starting your machine's software" > "$progress"
+    systemctl restart meticulous-backend meticulous-dial
+    exit 0
+fi
+
+force=$1
+trap "rm -f $files $progress" EXIT
 
 fail() {
-    echo "$*" >&2
+    printf '%s\n' "$*" | sed 's/^/FAIL /'
     exit 1
 }
 
@@ -247,14 +296,40 @@ EOF
     [ "$state" = idle ] || fail "Your machine is in use. Nothing installed. Run this again once it's idle."
 fi
 
-echo "Installing..."
-dpkg -i meticulous-backend_arm64.deb meticulous-dial_arm64.deb >/dev/null
-systemctl restart meticulous-backend meticulous-dial
-sleep 8
+# The service deletes the files when it's done: this script may end first, and must leave them.
+trap "rm -f $progress" EXIT
+rm -f "$progress"
+systemd-run --quiet --wait --collect sh /tmp/met-mods-install.sh service &
+install=$!
+
+# Pass each new step on to the PC while the service runs; --wait passes its exit code on.
+last=""
+while kill -0 "$install" 2>/dev/null; do
+    step=$(cat "$progress" 2>/dev/null || true)
+    if [ -n "$step" ] && [ "$step" != "$last" ]; then
+        echo "PROGRESS $step"
+        last=$step
+    fi
+    sleep 0.2
+done
+
+wait "$install" || fail "Met Mods couldn't be installed. Restart your machine. If it still doesn't work, open an issue at github.com/mfleyfel/meticulous-dial/issues with this message."
+
+# The software takes a few seconds to come up: the meter fills from 65% to 95% over them.
+tick=0
+while [ "$tick" -lt 16 ]; do
+    echo "PROGRESS $((65 + tick * 30 / 16)) Waiting for your machine's software to start"
+    sleep 0.5
+    tick=$((tick + 1))
+done
+
+echo "PROGRESS 95 Checking it's running"
 for service in meticulous-backend meticulous-dial; do
     systemctl is-active --quiet "$service" || fail "Met Mods is installed, but your machine's software didn't start ($service).
 Restart your machine. If it still doesn't start, open an issue at github.com/mfleyfel/meticulous-dial/issues with this message."
 done
+
+echo "PROGRESS 100 Done"
 '@
 
 foreach ($tool in 'ssh', 'ssh-keygen') {
@@ -269,12 +344,8 @@ if (-not (Test-Path $tarPath)) {
     Stop-Install 'This needs Windows 10 (version 1803) or later.'
 }
 
-if (-not $Machine) {
-    $Machine = (Read-Host "Your machine's IP address (on the machine: Wifi > See network details > IP)").Trim()
-    if (-not $Machine) {
-        Write-Host 'Nothing installed.'
-        exit 1
-    }
+if ($Pre) {
+    Write-Host "This installs an untested Met Mods pre-release. This generally means it's not yet been tested by the author. You should never need to do this." -ForegroundColor Yellow
 }
 
 if ($Pre) {
@@ -283,23 +354,98 @@ if ($Pre) {
     $kind = 'release'
 }
 
-if ($Machine.Contains('@')) {
-    $target = $Machine
-} else {
-    $target = "root@$Machine"
+$KnownHostsFolder = Join-Path $env:USERPROFILE '.ssh'
+$KnownHostsPath = Join-Path $KnownHostsFolder 'met-mods_known_hosts'
+# ssh expands ~ itself, which spares quoting a profile folder with spaces in its name.
+$KnownHostsOption = 'UserKnownHostsFile=~/.ssh/met-mods_known_hosts'
+# The address that worked last time, next to the record of the machine's identity.
+$SavedMachinePath = Join-Path $KnownHostsFolder 'met-mods_machine'
+
+# ---- the address: before downloading or asking for a password, check a Meticulous machine answers.
+# One given with -Machine is used as it is; a remembered or typed one that doesn't answer is asked again.
+$machineGiven = [bool] $Machine
+$machineTyped = $false
+if (-not $Machine -and (Test-Path $SavedMachinePath)) {
+    $Machine = "$(Get-Content $SavedMachinePath -TotalCount 1)".Trim()
+    if ($Machine) {
+        Write-Host "Using your machine at $($Machine.Split('@')[-1])."
+    }
 }
 
-Resolve-Machine
+while ($true) {
+    if (-not $Machine) {
+        $Machine = (Read-Host "Your machine's IP address (on the machine: Wifi > See network details > IP)").Trim()
+        if (-not $Machine) {
+            Write-Host 'Nothing installed.'
+            exit 1
+        }
+
+        $machineTyped = $true
+    }
+
+    if ($Machine.Contains('@')) {
+        $target = $Machine
+    } else {
+        $target = "root@$Machine"
+    }
+
+    Resolve-Machine
+    $machineInfo = Get-MachineInfo
+    if ($machineInfo -or $Force) {
+        break
+    }
+
+    $address = $Machine.Split('@')[-1]
+    Write-Host "Couldn't find a Meticulous machine at $address." -ForegroundColor Red
+    if ($machineGiven) {
+        Stop-Install 'Check its IP address, on the machine in Wifi > See network details.'
+    }
+
+    $Machine = ''
+}
+
+# A typed IP address changes when the router hands out another, but the machine's own name on the
+# network, <hostname>.local, follows it. Use and remember the name instead, if the same machine answers.
+if ($machineTyped -and $machineInfo.hostname) {
+    $typedMachine = $Machine
+    $typedInfo = $machineInfo
+    $name = "$($machineInfo.hostname).local".ToLowerInvariant()
+    if ($typedMachine.Contains('@')) {
+        $Machine = $typedMachine.Split('@')[0] + '@' + $name
+    } else {
+        $Machine = $name
+    }
+
+    $target = "root@$name"
+    if ($Machine.Contains('@')) {
+        $target = $Machine
+    }
+
+    Resolve-Machine
+    $machineInfo = Get-MachineInfo
+    if (-not $machineInfo -or $machineInfo.serial -ne $typedInfo.serial) {
+        $Machine = $typedMachine
+        $machineInfo = $typedInfo
+        if ($Machine.Contains('@')) {
+            $target = $Machine
+        } else {
+            $target = "root@$Machine"
+        }
+
+        Resolve-Machine
+    }
+}
+
+if ($machineInfo) {
+    New-Item -ItemType Directory -Force -Path $KnownHostsFolder | Out-Null
+    Set-Content -Path $SavedMachinePath -Value $Machine -Encoding ASCII
+}
+
 if ($MachinePort -eq 22) {
     $HostEntry = $MachineHost
 } else {
     $HostEntry = "[$MachineHost]:$MachinePort"
 }
-
-$KnownHostsFolder = Join-Path $env:USERPROFILE '.ssh'
-$KnownHostsPath = Join-Path $KnownHostsFolder 'met-mods_known_hosts'
-# ssh expands ~ itself, which spares quoting a profile folder with spaces in its name.
-$KnownHostsOption = 'UserKnownHostsFile=~/.ssh/met-mods_known_hosts'
 
 $tags = @{}
 $downloadSize = 0
@@ -307,7 +453,7 @@ foreach ($part in $Repositories.Keys) {
     $repository = $Repositories[$part]
     $release = Get-Release $repository
     if (-not $release) {
-        Stop-Install "There's no Met Mods $kind yet."
+        Stop-Install "No Met Mods $kind available."
     }
 
     $tags[$part] = $release.tag_name
@@ -320,7 +466,6 @@ foreach ($part in $Repositories.Keys) {
 }
 
 # ---- compare with Meticulous's software on the machine
-$machineInfo = Get-MachineInfo
 $warnings = @()
 $olderMetModsDate = $null
 $newerMachineCommitDate = $null
@@ -392,12 +537,49 @@ if ($warnings.Count -gt 0) {
     Confirm-Install
 }
 
-# ---- the machine's identity: new after a Meticulous update
-if ((Test-IdentityRecorded) -and (Test-IdentityChanged)) {
+# ---- logging in: the machine's identity, new after a Meticulous update, and its password
+New-Item -ItemType Directory -Force -Path $KnownHostsFolder | Out-Null
+$login = Test-Login
+if ($login -eq 'changed') {
     Write-Host "Your machine's identity has changed since you last installed Met Mods." -ForegroundColor Yellow
     Write-Host 'This is expected after a Meticulous software update.' -ForegroundColor Yellow
     Confirm-Install 'Continue installation? [y/N]'
     Remove-RecordedHostKeys
+    $login = Test-Login
+}
+
+if ($login -eq 'unreachable') {
+    Stop-Install "Couldn't connect to your machine. Check that SSH is on, on the machine in config > Advanced Settings."
+}
+
+# The password is saved encrypted with Windows' own per-user encryption: only this Windows account can
+# read it back. A typed one is kept for this run only, unless the user chooses to save it.
+$SavedPasswordPath = Join-Path $KnownHostsFolder 'met-mods_password'
+$password = $null
+$passwordSaved = $false
+$savePassword = $false
+if ($login -eq 'password') {
+    if (Test-Path $SavedPasswordPath) {
+        $passwordSaved = $true
+    } else {
+        Write-Host ''
+        Write-Host "Your machine's password is needed to connect and install Met Mods."
+        Write-Host "It can be found on the Meticulous under config > Advanced Settings > ROOT PASSWORD."
+        $password = Read-Host 'Password' -AsSecureString
+        if ($password.Length -eq 0) {
+            Write-Host 'Nothing installed.'
+            exit 1
+        }
+
+        Write-Host ''
+        Write-Host "Met Mods can save your password on this PC, so you don't need to enter it again when updating or re-installing Met Mods."
+        Write-Host 'It is encrypted, and only your Windows account can read it.'
+        Write-Host 'Anyone using this PC with your Windows account could use it to get access to your machine.'
+        Write-Host "It can be removed by deleting $SavedPasswordPath."
+        $answer = Read-Host 'Would you like to save the password? [y/N]'
+        $savePassword = $answer -match '^(y|yes)$'
+        Write-Host ''
+    }
 }
 
 $work = Join-Path ([IO.Path]::GetTempPath()) ("met-mods-" + [guid]::NewGuid())
@@ -405,6 +587,7 @@ New-Item -ItemType Directory -Path $work | Out-Null
 try {
     # ---- download and check, on this PC
     $downloadedBytes = 0
+    $meterWidth = 0
     $meterClock = [Diagnostics.Stopwatch]::StartNew()
     Show-DownloadMeter -Last
     $files = @()
@@ -461,9 +644,29 @@ try {
     $sshOptions = "-o StrictHostKeyChecking=accept-new -o $KnownHostsOption -o LogLevel=ERROR"
     $start = New-Object Diagnostics.ProcessStartInfo
     $start.FileName = (Get-Command ssh).Source
-    $start.Arguments = "$sshOptions $target `"$remoteCommand`""
+    $start.Arguments = "$sshOptions -o NumberOfPasswordPrompts=1 $target `"$remoteCommand`""
     $start.UseShellExecute = $false
     $start.RedirectStandardInput = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+
+    # ssh asks a program for the password instead of the console (SSH_ASKPASS): a small batch file that
+    # decrypts it from a file. A typed password not being saved goes in a file in the temporary folder.
+    if ($login -eq 'password') {
+        if ($passwordSaved) {
+            $passwordPath = $SavedPasswordPath
+        } else {
+            $passwordPath = Join-Path $work 'password'
+            Set-Content -Path $passwordPath -Value (ConvertFrom-SecureString $password) -Encoding ASCII
+        }
+
+        $askPassPath = Join-Path $work 'askpass.cmd'
+        Set-Content -Path $askPassPath -Value $AskPassScript -Encoding ASCII
+        $start.EnvironmentVariables['SSH_ASKPASS'] = $askPassPath
+        $start.EnvironmentVariables['SSH_ASKPASS_REQUIRE'] = 'force'
+        $start.EnvironmentVariables['MET_MODS_PASSWORD_FILE'] = $passwordPath
+    }
+
     Write-Host 'Connecting to your machine...'
 
     # The process writes its stdin through the console's input encoding, and in a UTF-8 console that
@@ -489,18 +692,64 @@ try {
         }
     }
 
+    # The machine's output: progress lines redraw the install meter, failures show in red.
+    $meterWidth = 0
+    $meterOpen = $false
+    while ($null -ne ($line = $ssh.StandardOutput.ReadLine())) {
+        if ($line.StartsWith('PROGRESS ')) {
+            $fields = $line.Split(' ', 3)
+            $fraction = [int] $fields[1] / 100
+            Write-Meter "Installing Met Mods  $(Get-MeterBar $fraction)  $($fields[2])"
+            $meterOpen = $true
+            continue
+        }
+
+        if ($meterOpen) {
+            Write-Host ''
+            $meterOpen = $false
+        }
+
+        if ($line.StartsWith('FAIL ')) {
+            Write-Host $line.Substring('FAIL '.Length) -ForegroundColor Red
+        } else {
+            Write-Host $line
+        }
+    }
+
+    if ($meterOpen) {
+        Write-Host ''
+    }
+
+    # ssh says little, and only when something goes wrong: it can wait until the end.
+    $sshErrors = $ssh.StandardError.ReadToEnd()
     $ssh.WaitForExit()
 
     # 255 is ssh's own failure, to connect or log in; anything else, the machine's script has explained.
+    if ($ssh.ExitCode -eq 255 -and $sshErrors.Contains('Permission denied')) {
+        if ($passwordSaved) {
+            Remove-Item -Force $SavedPasswordPath
+            Write-Host "Your machine didn't accept the saved password, so it has been forgotten." -ForegroundColor Red
+            Stop-Install 'Run this again to enter the password.'
+        }
+
+        Write-Host "Your machine didn't accept the password." -ForegroundColor Red
+        Stop-Install "Check it on the machine in config > Advanced Settings > ROOT PASSWORD."
+    }
+
     if ($ssh.ExitCode -eq 255) {
-        Stop-Install "Couldn't connect to your machine. Check its address and password, and that SSH is on in Advanced Settings."
+        Stop-Install "Couldn't connect to your machine. Check that SSH is on, on the machine in config > Advanced Settings."
+    }
+
+    # Logged in, so the password is right: keep it if the user chose to.
+    if ($savePassword) {
+        Set-Content -Path $SavedPasswordPath -Value (ConvertFrom-SecureString $password) -Encoding ASCII
     }
 
     if ($ssh.ExitCode -ne 0) {
         exit 1
     }
 
-    Write-Host "Met Mods is installed. Its settings are in Experimental, Met Mods." -ForegroundColor Green
+    Write-Host "Met Mods is installed. Its settings are in Experimental > Met Mods." -ForegroundColor Green
 } finally {
     Remove-Item -Recurse -Force -Path $work
 }
