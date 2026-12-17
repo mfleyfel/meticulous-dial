@@ -37,9 +37,7 @@ irm https://raw.githubusercontent.com/mfleyfel/meticulous-dial/main/install-met-
 powershell -ExecutionPolicy Bypass -File .\install-met-mods.ps1
 ```
 
-The script will download the latest Met Mods to your
-PC, check the download, then sends it to your machine and installs it there.
-It won't install if the machine is in use.
+The script will download the latest Met Mods to your PC, check the download, then send it to your machine and installs it there. It won't install if the machine is in use.
 
 ### Things to note
 
