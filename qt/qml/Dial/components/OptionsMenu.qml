@@ -7,9 +7,9 @@
 // The screen handles the gestures and moves activeIndex (or calls next() / previous()).
 //
 // options: [{ key, label, hasSeparator, longpress, caseSensitive, annotation, color, activeColor, description }]
-// An option's description shows on one 13 px line under the bar while it is focused, the options below
-// moving down to make room. One too long for the line scrolls through like a ticker at 120 px/s, after
-// half a second at its start.
+// An option's description shows on one 23 px line under the bar while it is focused, the options below
+// moving down to make room. One too long for the line scrolls through like a ticker, after half a second
+// at its start, easing up to 130 px/s.
 // holdAnimation "running" plays the long-press: the bar's yellow slides away while the option turns white,
 // then holdFinished() (QuickSettings' handleAnimationEnd).
 import QtQuick
@@ -38,7 +38,7 @@ Item {
     readonly property string dialFocusedLabel: activeOption ? (activeOption.label || "") : ""
     readonly property string activeDescription: activeOption && activeOption.description ? String(activeOption.description) : ""
     // The room the description takes under the focused option.
-    readonly property int descriptionSpace: activeDescription.length ? 22 : 0
+    readonly property int descriptionSpace: activeDescription.length ? 36 : 0
 
     width: parent ? parent.width : 420
     height: 480
@@ -250,10 +250,12 @@ Item {
         x: menu.barX + 16
         y: 217.5 + Theme.itemHeight + 3
         width: menu.barWidth - 32
-        height: 16
+        height: 29
         clip: true
         visible: menu.activeDescription.length > 0
         readonly property int gap: 60
+        // The ticker's steady speed, in px/s.
+        readonly property real speed: 130
         readonly property real textWidth: descriptionMetrics.advanceWidth
         readonly property bool scrolls: textWidth > width
         property real scrollX: 0
@@ -264,7 +266,7 @@ Item {
         TextMetrics {
             id: descriptionMetrics
             font.family: Theme.fontRegular
-            font.pixelSize: 13
+            font.pixelSize: 23
             text: menu.activeDescription
         }
         Row {
@@ -280,7 +282,7 @@ Item {
                     text: menu.activeDescription
                     color: Theme.gray7
                     font.family: Theme.fontRegular
-                    font.pixelSize: 13
+                    font.pixelSize: 23
                 }
             }
         }
@@ -290,12 +292,22 @@ Item {
             running: description.visible && description.scrolls
             onRunningChanged: if (!running) description.scrollX = 0
             PauseAnimation { duration: 500 }
+            // Eases in over the first 0.6 s, so the text visibly starts to move. A quadratic ease-in
+            // ends at twice its average speed, so covering speed * 0.3 s meets the steady speed exactly.
             NumberAnimation {
                 target: description
                 property: "scrollX"
                 from: 0
+                to: -description.speed * 0.3
+                duration: 600
+                easing.type: Easing.InQuad
+            }
+            NumberAnimation {
+                target: description
+                property: "scrollX"
+                from: -description.speed * 0.3
                 to: -(description.textWidth + description.gap)
-                duration: (description.textWidth + description.gap) / 120 * 1000
+                duration: (description.textWidth + description.gap - description.speed * 0.3) / description.speed * 1000
             }
         }
         Connections {

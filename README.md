@@ -9,7 +9,7 @@ host in `qt/src`, the UI in `qt/qml`. It ships as the arm64 package
 
 **Unofficial.** Met Mods are not made, tested or supported by Meticulous.
 
-This fork adds the following to the Dial and its backend, each with a switch in
+Met Mods adds the following to your Meticulous, each with a switch in
 Experimental → Met Mods:
 
 - **scale 0.01 g**: the weight to two decimals.
@@ -24,22 +24,27 @@ Experimental → Met Mods:
 
 ### Install
 
-From a Windows PC on the same network as the machine. Turn on SSH in the
-Dial's config → Advanced Settings, where ROOT PASSWORD shows the password the
+From a Windows PC on the same network as the machine. On the machine, turn on
+SSH in config → Advanced Settings, where ROOT PASSWORD shows the password the
 script asks for. In PowerShell:
 
 ```powershell
 irm https://raw.githubusercontent.com/mfleyfel/meticulous-dial/main/install-met-mods.ps1 -OutFile install-met-mods.ps1
-powershell -ExecutionPolicy Bypass -File .\install-met-mods.ps1 -Machine <machine's address>
+powershell -ExecutionPolicy Bypass -File .\install-met-mods.ps1
 ```
 
-It downloads the latest release of the Dial and of the backend to the PC,
-checks each against its SHA-256, copies them to the machine and installs them
-there, only when the machine is idle. Run the second line again to update.
+It asks for your machine's IP address, shown on the machine in Wifi > See
+network details, and its password. It downloads the latest Met Mods to your
+PC, checks the download, then sends it to your machine and installs it there.
+It only installs while the machine isn't in use. Run the second line again to
+update.
 
-An OS update boots a fresh image with Meticulous' own packages, which removes
-Met Mods. Your settings and vessels are kept; run the script again to get
-Met Mods back.
+Met Mods is built from Meticulous' "beta" release. The script asks before
+installing if your machine is on the "stable" release, or is running newer
+Meticulous software than Met Mods is built from.
+
+Updating your machine's software from Meticulous removes Met Mods. Run the
+script again to get Met Mods back.
 
 ### Releases
 

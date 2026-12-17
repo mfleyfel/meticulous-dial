@@ -329,13 +329,13 @@ MY_TOGGLES = [("scale_two_decimals", "scale 0.01 g"), ("scale_double_tap_full", 
               ("profile_adjust", "Profile Features")]
 # Each entry's setting, label and the description under the bar while it is focused.
 MY_DESCRIPTIONS = [
-    ("scale_two_decimals", "scale 0.01 g", "Weight to two decimals"),
+    ("scale_two_decimals", "scale 0.01 g", "Display weight to two decimals"),
     ("scale_double_tap_full", "double tare", "Double tare to open the full scale"),
     ("scale_vessels", "vessels",
-     "Auto-tare known vessels, automatically display scale when placing saved vessel on scale while heating"),
+     "Auto-tare known vessels. When heating automatically display scale when placing saved vessel"),
     ("profile_adjust", "Profile Features",
-     "Change and save profile variables when heating and after pulling a shot, also adds a ghost arm to show "
-     "previous shot's pressure while pulling"),
+     "Modify profile variables while heating and after pulling. Adds an arm to show previous shot's pressure "
+     "while pulling"),
 ]
 
 

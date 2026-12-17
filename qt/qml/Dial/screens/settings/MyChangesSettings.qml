@@ -16,13 +16,13 @@ Item {
 
     readonly property var initialOptions: [
         { key: "scale_two_decimals", label: "scale 0.01 g",
-          description: "Weight to two decimals" },
+          description: "Display weight to two decimals" },
         { key: "scale_double_tap_full", label: "double tare",
           description: "Double tare to open the full scale" },
         { key: "scale_vessels", label: "vessels",
-          description: "Auto-tare known vessels, automatically display scale when placing saved vessel on scale while heating" },
+          description: "Auto-tare known vessels. When heating automatically display scale when placing saved vessel" },
         { key: "profile_adjust", label: "Profile Features",
-          description: "Change and save profile variables when heating and after pulling a shot, also adds a ghost arm to show previous shot's pressure while pulling" },
+          description: "Modify profile variables while heating and after pulling. Adds an arm to show previous shot's pressure while pulling" },
         { key: "back", label: "Back" }
     ]
 
