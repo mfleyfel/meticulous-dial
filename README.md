@@ -2,12 +2,15 @@
 
 **Unofficial.** Met Mods are not made, tested or supported by Meticulous.
 
-TLDR: You can install Met Mods to your machine by executing this script in powershell from a PC on the same network as your machine. However I recommend you do read below to understand how this works, and the features you'll be gaining.
+### TLDR
+You can install Met Mods to your machine by executing this script in powershell from a PC on the same network as your machine. However I recommend you do read below to understand how this works, and the features you'll be gaining.
 
 ```powershell
 irm https://raw.githubusercontent.com/mfleyfel/meticulous-dial/main/install-met-mods.ps1 -OutFile install-met-mods.ps1
 powershell -ExecutionPolicy Bypass -File .\install-met-mods.ps1
 ```
+
+### What is it
 
 I built Met Mods to add features I wanted to see, and maybe because I'm a little impatient :/
 All features of Met Mods can be enabled or disabled from the Experimental menu of your meticulous as you see fit. If you disable them all, your machine will match stock.
